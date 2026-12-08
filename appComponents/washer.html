@@ -41,6 +41,13 @@
     .ai-tag { color: var(--purple); font-size: 12px; font-weight: 700; margin-top: 6px; visibility: hidden; }
     .ai-on .ai-tag { visibility: visible; }
 
+    /* ----- Machine picker ----- */
+    .picker { width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 8px; }
+    .picker label { color: var(--muted); font-size: 13px; font-weight: 600; text-transform: uppercase; }
+    .picker select { width: 100%; background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font: inherit; font-size: 16px; }
+    .state { font-size: 14px; font-weight: 700; min-height: 18px; }
+    .state.free { color: var(--green); } .state.running { color: var(--red); } .state.done { color: var(--blue); }
+
     /* ----- Smart Cycle Prediction card ----- */
     .panel { width: 100%; max-width: 340px; background: var(--purple-bg); border-radius: 15px; padding: 16px; }
     .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -82,7 +89,8 @@
   </style>
 </head>
 <body>
-  <h1>Washer #1 Status</h1>
+  <h1 id="machineTitle">Washer W4 Status</h1>
+  <div class="picker"><label for="machine">Choose a machine</label><select id="machine" aria-label="Choose a washer or dryer"><option>Loading machines…</option></select><div class="state" id="state" role="status"></div></div>
 
   <div class="washer" id="washer">
     <div class="door"></div>
@@ -117,7 +125,7 @@
       </div>
 
       <div class="section-label">Machine</div>
-      <div class="group">Washer <span id="machineId">W4</span></div>
+      <div class="group"><span id="machineType">Washer</span> <span id="machineId">W4</span></div>
 
       <div class="section-label">What's wrong?</div>
       <div class="group">
@@ -142,22 +150,107 @@
   </div>
 
   <script>
-    // ----- Washer timer (45:00 counting down, +5 min when Smart Cycle Prediction is on) -----
+    // Shared machine picker: same /machines/all data used by /hall.
     const MAX_DETAILS = 500;
-    let timeRemaining = 2700;
+    const TYPE = "washer", DEFAULT_ID = "W4";
     const ai = document.getElementById("ai");
+    const picker = document.getElementById("machine");
+    const state = document.getElementById("state");
+    const embedded = window.top !== window.self;
+    const LABELS = { free: "Free", running: "Running", done: "Done" };
+    let machines = [], current = null, syncedAt = Date.now(), loading = false;
+    let wantedId = decodeURIComponent(location.hash.slice(1)) || DEFAULT_ID;
 
-    function timeString(t) {
+    function timeString(seconds) {
+      const t = Math.max(0, Math.floor(seconds));
       return String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0");
     }
-    function render() {
-      const shown = ai.checked ? timeRemaining + 300 : timeRemaining;
-      document.getElementById("time").textContent = timeString(shown);
-      document.getElementById("washer").classList.toggle("ai-on", ai.checked);
+    function timeRemaining() {
+      if (!current || current.status !== "running") return 0;
+      return Math.max(0, (current.remainingSeconds || 0) - Math.floor((Date.now() - syncedAt) / 1000));
     }
+    function render() {
+      const status = current && current.status;
+      const left = timeRemaining();
+      const shown = status === "running" ? timeString(left + (ai.checked ? 300 : 0)) : (LABELS[status] || "--:--");
+      document.getElementById("time").textContent = shown;
+      document.getElementById("washer").classList.toggle("ai-on", ai.checked && status === "running");
+      state.textContent = status === "free" ? "Available now" : status === "running" ? "Cycle in progress" : status === "done" ? "Waiting for pickup" : "Machine unavailable";
+      state.className = "state " + (status || "");
+      if (status === "running" && left === 0) sync();
+    }
+    function buildPicker() {
+      const previous = picker.value;
+      picker.replaceChildren();
+      for (const [type, label] of [["washer", "Washers"], ["dryer", "Dryers"]]) {
+        // Embedded /all views stay within their own machine type.
+        if (embedded && type !== TYPE) continue;
+        const group = document.createElement("optgroup");
+        group.label = label;
+        for (const m of machines.filter(m => m.type === type)) {
+          const option = document.createElement("option");
+          option.value = m.id;
+          option.textContent = m.name + " · " + (LABELS[m.status] || "Unknown");
+          group.appendChild(option);
+        }
+        picker.appendChild(group);
+      }
+      if (!picker.options.length) {
+        const option = document.createElement("option");
+        option.textContent = "No machines available";
+        picker.appendChild(option);
+      }
+      if (previous && [...picker.options].some(o => o.value === previous)) picker.value = previous;
+    }
+    function selectMachine(id) {
+      const machine = machines.find(m => m.id === id);
+      if (machine && machine.type !== TYPE && !embedded) {
+        location.href = (machine.type === "washer" ? "/washer" : "/") + "#" + encodeURIComponent(machine.id);
+        return;
+      }
+      current = machine && machine.type === TYPE ? machine :
+        machines.find(m => m.id === DEFAULT_ID && m.type === TYPE) || machines.find(m => m.type === TYPE) || null;
+      if (!current) { render(); return; }
+      wantedId = current.id;
+      picker.value = current.id;
+      document.getElementById("machineTitle").textContent = current.name + " Status";
+      document.title = "DormWash · " + current.name;
+      document.getElementById("machineType").textContent = current.type === "washer" ? "Washer" : "Dryer";
+      document.getElementById("machineId").textContent = current.id;
+      if (!embedded && location.hash !== "#" + encodeURIComponent(current.id))
+        history.replaceState(null, "", "#" + encodeURIComponent(current.id));
+      render();
+    }
+    async function sync() {
+      if (loading) return;
+      loading = true;
+      try {
+        const response = await fetch("/machines/all", { cache: "no-store" });
+        if (!response.ok) throw new Error("Machine API returned " + response.status);
+        const list = await response.json();
+        if (!Array.isArray(list)) throw new Error("Expected a machine list");
+        machines = list;
+        syncedAt = Date.now();
+        buildPicker();
+        selectMachine(wantedId);
+      } catch (error) {
+        if (!machines.length) {
+          state.textContent = "Unable to load machines from /machines/all";
+          picker.replaceChildren();
+          const option = document.createElement("option");
+          option.textContent = "Connection unavailable";
+          picker.appendChild(option);
+        }
+        console.error("Machine sync failed:", error);
+      } finally { loading = false; }
+    }
+    picker.addEventListener("change", () => selectMachine(picker.value));
+    window.addEventListener("hashchange", () => { wantedId = decodeURIComponent(location.hash.slice(1)) || DEFAULT_ID; selectMachine(wantedId); });
     ai.addEventListener("change", render);
-    setInterval(() => { timeRemaining = timeRemaining > 0 ? timeRemaining - 1 : 2700; render(); }, 1000);
-    render();
+    setInterval(render, 1000);
+    setInterval(sync, 30000);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sync(); });
+    sync();
 
     // ----- Report a Problem sheet -----
     const backdrop = document.getElementById("backdrop");
