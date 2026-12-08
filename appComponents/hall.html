@@ -37,6 +37,8 @@
 
     .card { background: var(--card); border-radius: 18px; padding: 18px; border-top: 5px solid var(--line);
       box-shadow: 0 4px 16px rgba(0,0,0,.07); display: flex; flex-direction: column; gap: 10px; }
+    .card { cursor: pointer; }
+    .card:focus-visible { outline: 3px solid var(--done); outline-offset: 3px; }
     .card.free { border-top-color: var(--free); }
     .card.running { border-top-color: var(--running); }
     .card.done { border-top-color: var(--done); }
@@ -114,11 +116,11 @@
         body = `<div class="note">Available now</div>`;
       }
       const label = { free: "Free", running: "Running", done: "Done" }[m.status];
-      return `<div class="card ${m.status}" data-id="${escapeHtml(m.id)}">
+      return `<a class="card ${m.status}" href="${m.type === "washer" ? "/washer" : "/"}#${encodeURIComponent(m.id)}" style="text-decoration:none;color:inherit" data-id="${escapeHtml(m.id)}">
                 <div class="card-top"><span class="name">${escapeHtml(m.name)}</span><span class="icon">${icon}</span></div>
                 <div class="status">${label}</div>
                 ${body}
-              </div>`;
+              </a>`;
     }
 
     function render() {
