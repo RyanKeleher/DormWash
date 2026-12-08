@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DormWash · Reports</title>
+  <!-- Every maintenance report and its status, shown at "/reports".
+       Students see the list (read-only). Staff sign in with the staff
+       password to change a report to Maintenance Needed, Being Worked On or Fixed. -->
+  <style>
+    :root {
+      --bg: #f4f5f7; --card: #ffffff; --text: #16181d; --muted: #6b7280; --line: #e5e7eb; --chip: #eceef1;
+      --needed: #dc2626; --working: #d97706; --fixed: #16a34a; --accent: #2563eb;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #0f1115; --card: #1a1d23; --text: #f3f4f6; --muted: #9ca3af; --line: #2c3038; --chip: #23272f;
+        --needed: #f87171; --working: #fbbf24; --fixed: #4ade80; --accent: #60a5fa; }
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex; flex-direction: column; align-items: center; padding: 32px 16px;
+    }
+    main { width: 100%; max-width: 760px; }
+    h1 { margin: 0 0 4px; font-size: 28px; text-align: center; }
+    .sub { color: var(--muted); margin: 0 0 20px; font-size: 14px; text-align: center; line-height: 1.5; }
+    .sub a { color: inherit; font-weight: 600; }
+
+    /* ----- Staff sign-in ----- */
+    .staff { background: var(--card); border-radius: 16px; padding: 12px 16px; margin-bottom: 18px;
+      box-shadow: 0 2px 10px rgba(0,0,0,.06); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 14px; }
+    .staff .who { color: var(--muted); flex: 1; min-width: 180px; }
+    .staff.on .who { color: var(--fixed); font-weight: 600; }
+    .staff form { display: flex; gap: 8px; flex-wrap: wrap; flex: 1; justify-content: flex-end; }
+    .staff input { font: inherit; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line);
+      background: var(--bg); color: var(--text); min-width: 0; flex: 1; max-width: 220px; }
+    .btn { font: 600 14px inherit; font-family: inherit; padding: 8px 14px; border-radius: 10px; border: 0; cursor: pointer;
+      background: var(--accent); color: #fff; }
+    .btn.plain { background: var(--chip); color: var(--text); }
+    .staff .error { color: var(--needed); width: 100%; text-align: right; font-size: 13px; }
+    .staff .error:empty { display: none; }
+
+    /* ----- Status filter ----- */
+    .filters { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-bottom: 18px; }
+    .filter { font: 600 14px inherit; font-family: inherit; display: inline-flex; align-items: center; gap: 6px;
+      background: var(--card); color: var(--text); border: 2px solid transparent; border-radius: 999px;
+      padding: 6px 14px; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
+    .filter[aria-pressed="true"] { border-color: var(--accent); }
+    .filter .n { color: var(--muted); }
+    .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+    .needed .dot, .dot.needed { background: var(--needed); }
+    .working .dot, .dot.working { background: var(--working); }
+    .fixed .dot, .dot.fixed { background: var(--fixed); }
+
+    /* ----- Report cards ----- */
+    .list { display: flex; flex-direction: column; gap: 12px; }
+    .report { background: var(--card); border-radius: 16px; padding: 16px 18px; border-left: 5px solid var(--line);
+      box-shadow: 0 4px 16px rgba(0,0,0,.07); }
+    .report.needed { border-left-color: var(--needed); }
+    .report.working { border-left-color: var(--working); }
+    .report.fixed { border-left-color: var(--fixed); }
+    .report-top { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+    .issue { font-weight: 700; font-size: 17px; }
+    .machine { color: var(--muted); font-size: 13px; margin-top: 3px; }
+    .badge { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 13px;
+      padding: 4px 10px; border-radius: 999px; background: var(--chip); white-space: nowrap; }
+    .badge.needed { color: var(--needed); } .badge.working { color: var(--working); } .badge.fixed { color: var(--fixed); }
+    .details { margin-top: 10px; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .when { color: var(--muted); font-size: 12px; margin-top: 10px; }
+    .set-status { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+    .set-status select { font: 600 14px inherit; font-family: inherit; padding: 6px 10px; border-radius: 10px;
+      border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+    .saving { font-size: 12px; }
+    .empty { color: var(--muted); text-align: center; padding: 32px 16px; line-height: 1.5;
+      background: var(--card); border-radius: 16px; }
+    .footer { color: var(--muted); font-size: 12px; margin-top: 20px; text-align: center; }
+    .live { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--muted); }
+    .live.on { background: var(--fixed); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Maintenance Reports</h1>
+    <p class="sub">Every problem reported in the laundry room and where it stands.<br>
+      To report a problem, open the machine on the <a href="/">Dryer</a> or <a href="/washer">Washer</a> tab and tap <b>Report a Problem</b>.</p>
+
+    <div class="staff" id="staff">
+      <span class="who" id="who">Staff can sign in to update a report's status.</span>
+      <form id="signIn">
+        <input type="password" id="password" placeholder="Staff password" autocomplete="current-password" aria-label="Staff password">
+        <button class="btn" type="submit">Staff sign in</button>
+      </form>
+      <button class="btn plain" type="button" id="signOut" hidden>Sign out</button>
+      <div class="error" id="staffError" role="alert"></div>
+    </div>
+
+    <div class="filters" id="filters" role="group" aria-label="Show reports by status"></div>
+
+    <div class="list" id="list"><p class="empty">Loading reports…</p></div>
+
+    <p class="footer"><span class="live" id="live"></span><span id="updated">Connecting…</span></p>
+  </main>
+
+  <script>
+    // Every report starts as "Maintenance Needed"; staff move it along.
+    const STATUSES = ["Maintenance Needed", "Being Worked On", "Fixed"];
+    const STATUS_CLASS = { "Maintenance Needed": "needed", "Being Worked On": "working", "Fixed": "fixed" };
+
+    let reports = [];
+    let machineNames = {};          // machine id -> name, e.g. "W4" -> "Washer 4"
+    let filter = "All";
+    let staffPassword = readSaved();
+    let busy = false;               // true while a status change is being saved
+
+    const list = document.getElementById("list");
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function statusClass(status) {
+      return STATUS_CLASS[status] || "needed";
+    }
+
+    function formatWhen(iso) {
+      const d = new Date(iso);
+      return isNaN(d) ? "" : d.toLocaleDateString([], { month: "short", day: "numeric" }) + ", " +
+        d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    }
+
+    // Reports to show for the chosen filter, newest first.
+    function visibleReports(all, chosen) {
+      return all.filter(r => chosen === "All" || r.status === chosen)
+        .sort((a, b) => (b.id || 0) - (a.id || 0));
+    }
+
+    // The staff password is kept only for this browser tab, so closing the tab signs out.
+    function readSaved() {
+      try { return sessionStorage.getItem("dw-staff") || ""; } catch { return ""; }
+    }
+    function savePassword(p) {
+      try { p ? sessionStorage.setItem("dw-staff", p) : sessionStorage.removeItem("dw-staff"); } catch {}
+    }
+
+    function reportHtml(r) {
+      const cls = statusClass(r.status);
+      const name = machineNames[r.machineID];
+      const machine = name ? `${escapeHtml(name)} (${escapeHtml(r.machineID)})` : `Machine ${escapeHtml(r.machineID)}`;
+      const updated = r.updatedAt && r.updatedAt !== r.createdAt ? ` · Updated ${formatWhen(r.updatedAt)}` : "";
+      const control = staffPassword ? `
+        <label class="set-status">Status
+          <select data-id="${Number(r.id)}" aria-label="Status for report ${Number(r.id)}">
+            ${STATUSES.map(s => `<option${s === r.status ? " selected" : ""}>${s}</option>`).join("")}
+          </select>
+          <span class="saving" id="saving-${Number(r.id)}"></span>
+        </label>` : "";
+      return `
+        <article class="report ${cls}">
+          <div class="report-top">
+            <div>
+              <div class="issue">${escapeHtml(r.issue)}</div>
+              <div class="machine">${machine} · Report #${Number(r.id)}</div>
+            </div>
+            <span class="badge ${cls}"><span class="dot ${cls}"></span>${escapeHtml(r.status)}</span>
+          </div>
+          ${r.details ? `<div class="details">${escapeHtml(r.details)}</div>` : ""}
+          <div class="when">Reported ${formatWhen(r.createdAt)}${updated}</div>
+          ${control}
+        </article>`;
+    }
+
+    function renderFilters() {
+      const count = s => s === "All" ? reports.length : reports.filter(r => r.status === s).length;
+      document.getElementById("filters").innerHTML = ["All", ...STATUSES].map(s => `
+        <button type="button" class="filter ${s === "All" ? "" : statusClass(s)}" data-filter="${s}" aria-pressed="${s === filter}">
+          ${s === "All" ? "" : '<span class="dot"></span>'}${s} <span class="n">${count(s)}</span>
+        </button>`).join("");
+    }
+
+    function render() {
+      renderFilters();
+      const shown = visibleReports(reports, filter);
+      list.innerHTML = shown.length ? shown.map(reportHtml).join("")
+        : reports.length ? `<p class="empty">No reports are “${escapeHtml(filter)}” right now.</p>`
+        : `<p class="empty">No reports yet.<br>Tap <b>Report a Problem</b> on the Dryer or Washer tab to send one.</p>`;
+
+      const signedIn = Boolean(staffPassword);
+      document.getElementById("staff").classList.toggle("on", signedIn);
+      document.getElementById("who").textContent = signedIn
+        ? "Signed in as staff. Change a report's status below."
+        : "Staff can sign in to update a report's status.";
+      document.getElementById("signIn").hidden = signedIn;
+      document.getElementById("signOut").hidden = !signedIn;
+    }
+
+    async function loadMachineNames() {
+      try {
+        const machines = await (await fetch("/machines/all")).json();
+        machineNames = Object.fromEntries(machines.map(m => [m.id, m.name]));
+      } catch { /* names are a nice-to-have; IDs still show */ }
+    }
+
+    async function load() {
+      // Don't redraw while staff are picking a status or one is saving
+      if (busy || (document.activeElement && document.activeElement.matches("#list select"))) return;
+      try {
+        const res = await fetch("/api/reports", { cache: "no-store" });
+        if (!res.ok) throw new Error("Reports API returned " + res.status);
+        reports = await res.json();
+        document.getElementById("live").className = "live on";
+        document.getElementById("updated").textContent = "Live · updated " + new Date().toLocaleTimeString();
+        render();
+      } catch {
+        document.getElementById("live").className = "live";
+        document.getElementById("updated").textContent = "Can't reach the server — retrying…";
+      }
+    }
+
+    function signOut(message) {
+      staffPassword = "";
+      savePassword("");
+      document.getElementById("staffError").textContent = message || "";
+      render();
+    }
+
+    // ----- Staff sign-in -----
+    document.getElementById("signIn").addEventListener("submit", async e => {
+      e.preventDefault();
+      const input = document.getElementById("password");
+      const error = document.getElementById("staffError");
+      if (!input.value) { error.textContent = "Enter the staff password."; return; }
+      error.textContent = "";
+      try {
+        const res = await fetch("/api/staff/login", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password: input.value })
+        });
+        if (!res.ok) {
+          error.textContent = (await res.json().catch(() => ({}))).error || "Couldn't sign in.";
+          return;
+        }
+        staffPassword = input.value;
+        savePassword(staffPassword);
+        input.value = "";
+        render();
+      } catch {
+        error.textContent = "Can't reach the server. Try again.";
+      }
+    });
+
+    document.getElementById("signOut").addEventListener("click", () => signOut());
+
+    // ----- Filter buttons -----
+    document.getElementById("filters").addEventListener("click", e => {
+      const button = e.target.closest("[data-filter]");
+      if (!button) return;
+      filter = button.dataset.filter;
+      render();
+    });
+
+    // ----- Staff change a report's status -----
+    list.addEventListener("change", async e => {
+      const select = e.target.closest("select[data-id]");
+      if (!select) return;
+      const id = Number(select.dataset.id);
+      const note = document.getElementById("saving-" + id);
+      busy = true;
+      note.textContent = "Saving…";
+      try {
+        const res = await fetch("/api/reports/" + id, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", "Authorization": "Bearer " + staffPassword },
+          body: JSON.stringify({ status: select.value })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401 || res.status === 503) { busy = false; signOut(data.error || "Please sign in again."); return; }
+        if (!res.ok) { note.textContent = data.error || "Couldn't save. Try again."; return; }
+        reports = reports.map(r => r.id === id ? data : r);
+        busy = false;
+        select.blur();
+        render();
+      } catch {
+        note.textContent = "Can't reach the server. Try again.";
+      } finally {
+        busy = false;
+      }
+    });
+
+    // Refresh every 10 seconds and whenever you come back to the tab
+    loadMachineNames().then(load);
+    setInterval(load, 10000);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") load(); });
+  </script>
+</body>
+</html>

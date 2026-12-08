@@ -88,6 +88,7 @@ Three questions drove our research:
 |  | **Washer screen**: animated drum with the cycle time and a *Smart Cycle Prediction* toggle (a mock-up that adds 5 minutes) | `appComponents/WasherTimerView.swift` |
 |  | **Report a Problem**: pick an issue (won't start, leaking, won't drain, door stuck, other), add details, and the form checks the input before sending | `appComponents/WasherTimerView.swift` |
 |  | **Live web board**: a countdown page anyone can open in a browser at [dormwash-nv6w.onrender.com](https://dormwash-nv6w.onrender.com) | `server.js` |
+|  | **Reports tab**: every maintenance report and its status. Students see the list; staff sign in with a password to mark a report *Maintenance Needed*, *Being Worked On* or *Fixed* | `appComponents/reports.html` |
 |  | **Automated checks**: every push builds the iOS code, runs its unit tests, and smoke-tests the server | `.github/workflows/ci-cd.yml` |
 
 ### Planned
@@ -126,12 +127,15 @@ DormWash/
 │   ├── DormWashStatusView.swift     # Main status screen, live countdown, server connection
 │   ├── dryer.html                   # Dryer web page, shown at "/"
 │   ├── washer.html                  # Washer web page, shown at "/washer"
-│   └── all.html                     # Dryer, washer and reports on one screen, shown at "/all"
+│   ├── hall.html                    # Every washer and dryer, shown at "/hall"
+│   └── reports.html                 # Maintenance reports and staff status updates, shown at "/reports"
 ├── Package.swift                    # Lets Xcode and CI build the Swift code as a package
 ├── Tests/
 │   ├── DormWashTests/               # Swift unit tests for validation, timers, and view models
-│   └── web/                         # Tests for the web pages: all.test.js, washer.test.js, dryer.test.js
-├── server.js                        # The live server on Render (web pages + /machines + /reports + /status)
+│   └── web/                         # Tests for the web pages: reports, washer, dryer, machines (hall), status
+├── server.js                        # The live server on Render (web pages + /machines + /api/reports + /status)
+├── machines.js                      # The demo machines and their free / running / done status
+├── reports.js                       # Maintenance reports: checks them, saves them to data/reports.json
 ├── package.json                     # Start and test scripts for server.js
 ├── server/                          # Express API for maintenance reports (tested in CI)
 │   ├── index.js
@@ -215,15 +219,15 @@ There is nothing to `npm install`. The page tests use Node's built-in test runne
 npm test
 ```
 
-Expected: 31 passing tests across the three files in `Tests/web/`. Each file starts its own copy of `server.js` on a spare port, so you don't need `npm start` running first, and no internet connection is needed.
+Expected: 78 passing tests across the five files in `Tests/web/`. Each file starts its own copy of `server.js` on a spare port, so you don't need `npm start` running first, and no internet connection is needed.
 
-3. Run only the All page tests.
+3. Run only the Reports page tests.
 
 ```
-npm run test:all
+npm run test:reports
 ```
 
-Expected: 10 passing tests. These check `/all` (`appComponents/all.html`): that it embeds the dryer and washer pages, lists maintenance reports from both machines, escapes report text, and rejects bad reports with the right message.
+Expected: 23 passing tests. These check `/reports` (`appComponents/reports.html`) and `/api/reports`: every page has the Reports tab, new reports start as *Maintenance Needed*, only staff with the password can change a status, only the three statuses are allowed, reports are saved to the file and are still there after a restart, report text is escaped, and bad reports are rejected with the right message.
 
 4. Run only the Washer page tests.
 
@@ -231,7 +235,7 @@ Expected: 10 passing tests. These check `/all` (`appComponents/all.html`): that 
 npm run test:washer
 ```
 
-Expected: 10 passing tests. These check `/washer` (`appComponents/washer.html`): the 45:00 timer and its `MM:SS` format, the Report a Problem validation rules, and that the server accepts every washer issue in the dropdown.
+Expected: 14 passing tests. These check `/washer` (`appComponents/washer.html`): the 45:00 timer and its `MM:SS` format, the Report a Problem validation rules, and that the server accepts every washer issue in the dropdown.
 
 5. Run only the Dryer page tests.
 
@@ -239,9 +243,9 @@ Expected: 10 passing tests. These check `/washer` (`appComponents/washer.html`):
 npm run test:dryer
 ```
 
-Expected: 11 passing tests. These check `/` (`appComponents/dryer.html`) and `/machines`: the shared dryer cycle, the countdown and its restart at 45:00, and that the server accepts every dryer issue in the dropdown.
+Expected: 16 passing tests. These check `/` (`appComponents/dryer.html`) and `/machines`: the shared dryer cycle, the countdown and its restart at 45:00, and that the server accepts every dryer issue in the dropdown.
 
-You can also run any one file with Node directly, for example `node --test Tests/web/washer.test.js`. `Tests/web/helpers.js` holds the setup the three files share and isn't a test file itself.
+You can also run any one file with Node directly, for example `node --test Tests/web/washer.test.js`. `Tests/web/helpers.js` holds the setup the test files share and isn't a test file itself.
 
 ### Running the Tests on Another Computer
 
@@ -253,7 +257,7 @@ cd DormWash
 npm test
 ```
 
-You should see `ℹ tests 31` and `ℹ pass 31` at the end. The tests work on macOS, Windows, and Linux. They start the real `server.js` locally, so no phone, simulator, Xcode, or Render account is needed. On Windows, run the commands in PowerShell, Git Bash, or Command Prompt.
+You should see `ℹ tests 78` and `ℹ pass 78` at the end. The tests work on macOS, Windows, and Linux. They start the real `server.js` locally, so no phone, simulator, Xcode, or Render account is needed. On Windows, run the commands in PowerShell, Git Bash, or Command Prompt.
 
 > **Windows PowerShell:** if you see *"npm.ps1 cannot be loaded because running scripts is disabled on this system"*, type `npm.cmd` instead of `npm` (for example `npm.cmd test` or `npm.cmd run test:washer`), or allow local scripts once with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
@@ -294,7 +298,29 @@ The live server is at **https://dormwash-nv6w.onrender.com**.
 | `GET` | `/hall` | The Laundry Room page: every washer and dryer and whether it's free, running or done |
 | `GET` | `/machines` | The current cycle as JSON |
 | `GET` | `/machines/all` | Every machine as JSON: `id`, `name`, `type`, `status`, and `remainingSeconds` / `totalSeconds` while running |
+| `GET` | `/reports` | The Reports page |
 | `GET` | `/status` | A health check: `{"message": "DormWash server is running"}` |
+| `GET` | `/api/reports` | Every maintenance report as JSON, each with a `status` |
+| `POST` | `/api/reports` | Sends a report. Body: `{ "machineID": "W4", "issue": "Leaking", "details": "..." }`. It starts as `Maintenance Needed` |
+| `PATCH` | `/api/reports/:id` | **Staff only.** Changes a report's status. Header `Authorization: Bearer <staff password>`, body `{ "status": "Being Worked On" }`. Status must be `Maintenance Needed`, `Being Worked On` or `Fixed` |
+| `POST` | `/api/staff/login` | Checks the staff password. Body: `{ "password": "..." }` |
+
+`/all` (the old All tab) now redirects to `/reports`, and `POST /reports` still works for anything using the old address.
+
+### Staff password
+
+Only staff can change a report's status. The password is **not** in the code: the server reads it from an `ADMIN_PASSWORD` setting.
+
+- **On Render:** open the service, go to **Environment**, add `ADMIN_PASSWORD` with the password you want, and save. Render restarts the server with it.
+- **On your computer:** `ADMIN_PASSWORD=pick-a-password npm start` (PowerShell: `$env:ADMIN_PASSWORD="pick-a-password"; npm start`).
+
+If `ADMIN_PASSWORD` isn't set, students can still send and see reports, but nobody can change a status. After 5 wrong passwords from one address, sign-in is locked for 15 minutes.
+
+### Where reports are saved
+
+Reports are saved to `data/reports.json` (Git ignores this folder), or to the path in a `REPORTS_FILE` setting. They survive a restart of the server on the same computer.
+
+> ⚠️ **Render's free tier doesn't keep files.** Saved reports are wiped whenever Render redeploys, restarts, or wakes the server from sleep. To keep them on Render, add a [persistent disk](https://render.com/docs/disks) (paid plans) and set `REPORTS_FILE` to a path on it, such as `/var/data/reports.json`, or move reports to a database.
 
 **Example: `GET /machines`**
 
@@ -326,7 +352,7 @@ Every push and pull request runs the [CI/CD workflow](.github/workflows/ci-cd.ym
 |---|---|
 | **iOS build & tests** | Builds the SwiftUI code on a Mac runner and runs the unit tests in `Tests/DormWashTests` on an iPhone simulator |
 | **Server smoke test** | Installs the server in `server/` and checks every endpoint with `npm test` |
-| **Web page tests** | Starts `server.js` and runs the All, Washer and Dryer page tests in `Tests/web` |
+| **Web page tests** | Starts `server.js` and runs the Reports, Washer, Dryer, Hall and status tests in `Tests/web` |
 | **Deploy** | Runs only on `main`, after all checks pass. It packages the server as a downloadable build, and redeploys on Render if a `RENDER_DEPLOY_HOOK_URL` repository secret is set |
 
 Render also redeploys `server.js` automatically whenever `main` changes.
@@ -376,7 +402,8 @@ git push -u origin my-feature
 - [ ] **Booking flow**: wireframe the reserve-a-slot and cycle-reminder experience for one laundry room
 - [ ] **Machine map**: a live view of a hall's washers and dryers
 - [ ] Store machines, reservations, and reports in a real database
-- [ ] Send Report a Problem submissions to the server
+- [x] Reports tab with staff status updates (web)
+- [ ] Send the iOS Report a Problem form to the server
 - [ ] Pickup reminders with push notifications
 
 ---

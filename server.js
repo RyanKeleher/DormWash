@@ -1,10 +1,12 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
 const { getMachines } = require("./machines");
+const { createReportStore } = require("./reports");
 
 // Tabs added to the top of each page so you can switch between them.
-// They hide themselves when a page is shown inside the "/all" screen.
+// Each page works on its own; none of them depends on another page.
 const navBar = `
   <style>
     .dw-nav { display: flex; gap: 4px; padding: 4px; margin-bottom: 24px; border-radius: 999px;
@@ -12,11 +14,9 @@ const navBar = `
     .dw-nav a { color: inherit; text-decoration: none; padding: 7px 14px; border-radius: 999px; opacity: .7; }
     .dw-nav a:hover { opacity: 1; }
     .dw-nav a.on { background: rgba(127,127,127,.28); opacity: 1; }
-    .dw-embedded .dw-nav { display: none; }
   </style>
-  <nav class="dw-nav"><a href="/">Dryer</a><a href="/washer">Washer</a><a href="/hall">Hall</a><a href="/all">All</a></nav>
+  <nav class="dw-nav"><a href="/">Dryer</a><a href="/washer">Washer</a><a href="/hall">Hall</a><a href="/reports">Reports</a></nav>
   <script>
-    if (window.top !== window.self) document.documentElement.classList.add("dw-embedded");
     document.querySelectorAll(".dw-nav a").forEach(a => {
       if (a.getAttribute("href") === location.pathname) a.classList.add("on");
     });
@@ -28,35 +28,94 @@ function withNav(html) {
 
 // The web pages live in appComponents/ next to the Swift screens
 const pagesDir = path.join(__dirname, "appComponents");
+const page = (file) => withNav(fs.readFileSync(path.join(pagesDir, file), "utf8"));
 
-// Web version of WasherTimerView.swift, shown at "/washer"
-const washerPage = withNav(fs.readFileSync(path.join(pagesDir, "washer.html"), "utf8"));
+const dryerPage = page("dryer.html");     // shown at "/"
+const washerPage = page("washer.html");   // web version of WasherTimerView.swift, shown at "/washer"
+const hallPage = page("hall.html");       // every washer and dryer, shown at "/hall"
+const reportsPage = page("reports.html"); // maintenance reports, shown at "/reports"
 
-// Dryer page (a copy of the washer page, synced to the shared dryer cycle), shown at "/"
-const dryerPage = withNav(fs.readFileSync(path.join(pagesDir, "dryer.html"), "utf8"));
+// Maintenance reports, saved to data/reports.json (see reports.js)
+const reports = createReportStore();
 
-// Every washer and dryer and whether it's free, running or done, shown at "/hall"
-const hallPage = withNav(fs.readFileSync(path.join(pagesDir, "hall.html"), "utf8"));
+// ----- Staff sign-in -----
+// Students can send reports and see their status. Only staff can change the
+// status. The staff password comes from the ADMIN_PASSWORD setting (on Render:
+// Environment > Environment Variables). It is never stored in the code.
 
-// Dryer page, washer page and reports together, shown at "/all"
-const allPage = withNav(fs.readFileSync(path.join(pagesDir, "all.html"), "utf8"));
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
+const sha256 = (s) => crypto.createHash("sha256").update(String(s)).digest();
 
-// Maintenance reports sent from the washer and dryer pages (kept in memory for now,
-// so they reset whenever Render restarts the server)
-const reports = [];
-const ISSUES = ["Won't start", "Leaking", "Won't drain", "Not heating", "Door stuck", "Other"];
+function isStaffPassword(password) {
+  if (!ADMIN_PASSWORD || typeof password !== "string") return false;
+  return crypto.timingSafeEqual(sha256(password), sha256(ADMIN_PASSWORD));
+}
 
-// Same rules as validate() in WasherTimerView.swift
-function validateReport(r) {
-  const id = String(r.machineID || "").trim();
-  const details = String(r.details || "").trim();
-  if (!id) return "Please enter the machine number.";
-  if (id.length > 10) return "Machine number is too long.";
-  if (!ISSUES.includes(r.issue)) return "Please pick what's wrong.";
-  if (r.issue === "Other" && !details) return "Please describe the problem.";
-  if (details.length > 500) return "Description is too long.";
+// Slows down password guessing: 5 wrong tries from one address locks it out for 15 minutes.
+const MAX_FAILED_TRIES = 5;
+const LOCKOUT_MS = 15 * 60 * 1000;
+const failedTries = new Map();   // address -> { count, since }
+
+function isLockedOut(address) {
+  const entry = failedTries.get(address);
+  if (!entry) return false;
+  if (Date.now() - entry.since > LOCKOUT_MS) { failedTries.delete(address); return false; }
+  return entry.count >= MAX_FAILED_TRIES;
+}
+
+function recordFailedTry(address) {
+  const entry = failedTries.get(address);
+  if (!entry || Date.now() - entry.since > LOCKOUT_MS) failedTries.set(address, { count: 1, since: Date.now() });
+  else entry.count++;
+}
+
+// Checks the "Authorization: Bearer <password>" header on a staff request.
+// Returns null if it's OK, or [statusCode, message] if not.
+function checkStaff(req) {
+  if (!ADMIN_PASSWORD) return [503, "Staff sign-in isn't set up. Add an ADMIN_PASSWORD setting to the server."];
+  const address = req.socket.remoteAddress;
+  if (isLockedOut(address)) return [429, "Too many wrong passwords. Try again in 15 minutes."];
+  const header = req.headers.authorization || "";
+  const password = header.startsWith("Bearer ") ? header.slice(7) : "";
+  if (!isStaffPassword(password)) {
+    recordFailedTry(address);
+    return [401, "Wrong staff password."];
+  }
+  failedTries.delete(address);
   return null;
 }
+
+// ----- Helpers -----
+
+function sendJson(res, status, data) {
+  res.setHeader("Content-Type", "application/json");
+  res.writeHead(status);
+  res.end(data === undefined ? "" : JSON.stringify(data));
+}
+
+function sendHtml(res, html) {
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.writeHead(200);
+  res.end(html);
+}
+
+// Reads a JSON request body. Calls back with the parsed value, or null if it isn't valid JSON.
+function readJson(req, callback) {
+  let body = "";
+  let tooBig = false;
+  req.on("data", (chunk) => {
+    body += chunk;
+    if (body.length > 10000) { tooBig = true; req.destroy(); }   // ignore oversized requests
+  });
+  req.on("end", () => {
+    if (tooBig) return;
+    let data;
+    try { data = JSON.parse(body); } catch { data = null; }
+    callback(data);
+  });
+}
+
+// ----- Demo dryer cycle -----
 
 const port = process.env.PORT || 3000;
 
@@ -71,98 +130,85 @@ function secondsLeftInCycle() {
   return CYCLE_SECONDS - elapsed;
 }
 
+// ----- Routes -----
+
 const server = http.createServer((req, res) => {
-  if (req.url === "/machines/all" && req.method === "GET") {
-    res.setHeader("Content-Type", "application/json");
-    res.writeHead(200);
-    res.end(JSON.stringify(getMachines()));
-    return;
+  const route = new URL(req.url, "http://localhost").pathname;
+  const method = req.method;
+
+  // Pages
+  if (method === "GET" && route === "/washer") return sendHtml(res, washerPage);
+  if (method === "GET" && route === "/hall") return sendHtml(res, hallPage);
+  if (method === "GET" && route === "/reports") return sendHtml(res, reportsPage);
+
+  // The old All tab became the Reports tab; send old links there
+  if (method === "GET" && route === "/all") {
+    res.writeHead(301, { Location: "/reports" });
+    return res.end();
   }
 
-  if (req.url === "/hall" && req.method === "GET") {
-    res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.writeHead(200);
-    res.end(hallPage);
-    return;
-  }
+  // Machines
+  if (method === "GET" && route === "/machines/all") return sendJson(res, 200, getMachines());
 
-  if (req.url === "/machines" && req.method === "GET") {
-    res.setHeader("Content-Type", "application/json");
-    res.writeHead(200);
-    res.end(JSON.stringify({
+  if (method === "GET" && route === "/machines") {
+    return sendJson(res, 200, {
       machineName: "Dryer 3B",
       stage: "Drying",
       remainingSeconds: secondsLeftInCycle(),
       totalSeconds: CYCLE_SECONDS
-    }));
-    return;
-  }
-
-  if (req.url === "/status" && req.method === "GET") {
-    res.setHeader("Content-Type", "application/json");
-    res.writeHead(200);
-    res.end(JSON.stringify({
-      message: "DormWash server is running"
-    }));
-    return;
-  }
-
-  if (req.url === "/washer" && req.method === "GET") {
-    res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.writeHead(200);
-    res.end(washerPage);
-    return;
-  }
-
-  if (req.url === "/all" && req.method === "GET") {
-    res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.writeHead(200);
-    res.end(allPage);
-    return;
-  }
-
-  if (req.url === "/reports" && req.method === "GET") {
-    res.setHeader("Content-Type", "application/json");
-    res.writeHead(200);
-    res.end(JSON.stringify(reports));
-    return;
-  }
-
-  if (req.url === "/reports" && req.method === "POST") {
-    let body = "";
-    req.on("data", chunk => {
-      body += chunk;
-      if (body.length > 10000) req.destroy();   // ignore oversized requests
     });
-    req.on("end", () => {
-      res.setHeader("Content-Type", "application/json");
-      let data;
-      try { data = JSON.parse(body); } catch { data = null; }
-      const problem = data ? validateReport(data) : "Invalid request.";
-      if (problem) {
-        res.writeHead(400);
-        res.end(JSON.stringify({ error: problem }));
-        return;
+  }
+
+  if (method === "GET" && route === "/status") {
+    return sendJson(res, 200, { message: "DormWash server is running" });
+  }
+
+  // Reports: anyone can read the list and send a new report
+  if (method === "GET" && route === "/api/reports") return sendJson(res, 200, reports.list());
+
+  // POST /reports is kept so anything still using the old address keeps working
+  if (method === "POST" && (route === "/api/reports" || route === "/reports")) {
+    return readJson(req, (data) => {
+      const { report, error } = reports.add(data);
+      if (error) return sendJson(res, 400, { error });
+      sendJson(res, 201, report);
+    });
+  }
+
+  // Staff: check the password (used by the Reports page's Staff sign-in)
+  if (method === "POST" && route === "/api/staff/login") {
+    if (!ADMIN_PASSWORD) return sendJson(res, 503, { error: "Staff sign-in isn't set up. Add an ADMIN_PASSWORD setting to the server." });
+    return readJson(req, (data) => {
+      const address = req.socket.remoteAddress;
+      if (isLockedOut(address)) return sendJson(res, 429, { error: "Too many wrong passwords. Try again in 15 minutes." });
+      if (!data || !isStaffPassword(data.password)) {
+        recordFailedTry(address);
+        return sendJson(res, 401, { error: "Wrong staff password." });
       }
-      const report = {
-        id: reports.length + 1,
-        machineID: data.machineID.trim(),
-        issue: data.issue,
-        details: String(data.details || "").trim(),
-        createdAt: new Date().toISOString()
-      };
-      reports.push(report);
-      res.writeHead(201);
-      res.end(JSON.stringify(report));
+      failedTries.delete(address);
+      sendJson(res, 200, { ok: true });
     });
-    return;
   }
 
-  res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.writeHead(200);
-  res.end(dryerPage);
+  // Staff only: change a report's status. Body: { "status": "Being Worked On" }
+  const statusRoute = route.match(/^\/api\/reports\/(\d+)$/);
+  if (method === "PATCH" && statusRoute) {
+    const denied = checkStaff(req);
+    if (denied) return sendJson(res, denied[0], { error: denied[1] });
+    return readJson(req, (data) => {
+      if (!data) return sendJson(res, 400, { error: "Invalid request." });
+      const { report, error, code } = reports.setStatus(Number(statusRoute[1]), data.status);
+      if (error) return sendJson(res, code, { error });
+      sendJson(res, 200, report);
+    });
+  }
+
+  // Anything else shows the dryer page
+  sendHtml(res, dryerPage);
 });
 
 server.listen(port, () => {
   console.log(`Server running on port ${port}`);
+  console.log(`Reports are saved in ${reports.file}`);
+  if (!ADMIN_PASSWORD) console.log("No ADMIN_PASSWORD set, so staff can't change report statuses.");
 });

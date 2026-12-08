@@ -153,7 +153,7 @@ test("Hall page reads from /machines/all", () => {
 });
 
 test("every page has the Hall tab", async () => {
-  for (const route of ["/", "/washer", "/hall", "/all"]) {
+  for (const route of ["/", "/washer", "/hall", "/reports"]) {
     const { html } = await getPage(server.base, route);
     assert.match(html, /<a href="\/hall">Hall<\/a>/, `no Hall tab on ${route}`);
   }

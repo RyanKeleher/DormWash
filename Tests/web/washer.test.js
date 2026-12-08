@@ -25,11 +25,26 @@ test("GET /washer shows the washer page", async () => {
   assert.match(html, /<h1 id="machineTitle">Washer W4 Status<\/h1>/);
 });
 
-test("washer page has the Dryer / Washer / All tabs", () => {
+test("washer page has the Dryer / Washer / Hall / Reports tabs", () => {
   assert.match(html, /<nav class="dw-nav">/);
   assert.match(html, /href="\/"/);
   assert.match(html, /href="\/washer"/);
-  assert.match(html, /href="\/all"/);
+  assert.match(html, /href="\/hall"/);
+  assert.match(html, /href="\/reports"/);
+  assert.doesNotMatch(html, /href="\/all"/);
+});
+
+test("washer page is in the file once and works on its own", () => {
+  // A page copied into its file more than once runs its script more than once,
+  // which sends every report several times.
+  assert.equal(html.match(/<!doctype html>/gi).length, 1);
+  assert.equal(html.match(/getElementById\("reportForm"\)\.addEventListener/g).length, 1);
+  // Nothing left over from the old All tab, which showed this page inside another page
+  assert.doesNotMatch(html, /window\.top !== window\.self/);
+});
+
+test("washer page sends reports to /api/reports", () => {
+  assert.match(html, /fetch\("\/api\/reports", \{/);
 });
 
 test("washer page starts the timer at 45:00", () => {
@@ -97,7 +112,7 @@ test("a washer report is saved and listed", async () => {
   assert.equal(report.machineID, "W4");
   assert.equal(report.issue, "Won't drain");
 
-  const reports = await (await fetch(`${server.base}/reports`)).json();
+  const reports = await (await fetch(`${server.base}/api/reports`)).json();
   assert.ok(reports.some((r) => r.id === report.id));
 });
 
