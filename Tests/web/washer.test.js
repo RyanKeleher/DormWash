@@ -1,3 +1,4 @@
+
 // Tests for the Washer page (appComponents/washer.html, shown at "/washer").
 // Run with: npm test   (from the repo root)
 
@@ -21,7 +22,7 @@ test("GET /washer shows the washer page", async () => {
   const { res, html } = await getPage(server.base, "/washer");
   assert.equal(res.status, 200);
   assert.match(res.headers.get("content-type"), /text\/html/);
-  assert.match(html, /<h1>Washer #1 Status<\/h1>/);
+  assert.match(html, /<h1 id="machineTitle">Washer W4 Status<\/h1>/);
 });
 
 test("washer page has the Dryer / Washer / All tabs", () => {
@@ -36,7 +37,8 @@ test("washer page starts the timer at 45:00", () => {
 });
 
 test("washer reports are for machine W4", () => {
-  assert.match(html, /Washer <span id="machineId">W4<\/span>/);
+  assert.match(html, /<span id="machineType">Washer<\/span> <span id="machineId">W4<\/span>/);
+  assert.match(html, /document.getElementById\("machineId"\).textContent = current.id/);
 });
 
 // ----- Timer -----
@@ -49,7 +51,8 @@ test("timeString formats seconds as MM:SS", () => {
 });
 
 test("Smart Cycle Prediction adds 5 minutes to the shown time", () => {
-  assert.match(html, /ai\.checked \? timeRemaining \+ 300 : timeRemaining/);
+  assert.match(html, /ai\.checked \? 300 : 0/);
+  assert.match(html, /timeString\(left \+ /);
 });
 
 // ----- Report a Problem form -----
@@ -61,6 +64,7 @@ test("washer issue list includes washer problems", () => {
 
 test("form validation matches the Swift rules", () => {
   const validate = pageFunction(html, "validate", { MAX_DETAILS: 500 });
+
   assert.equal(validate({ machineID: "W4", issue: "Leaking", details: "" }), null);
   assert.equal(validate({ machineID: "  ", issue: "Leaking", details: "" }), "Please enter the machine number.");
   assert.equal(validate({ machineID: "W".repeat(11), issue: "Leaking", details: "" }), "Machine number is too long.");
@@ -71,18 +75,42 @@ test("form validation matches the Swift rules", () => {
 
 test("the server accepts every issue the washer form offers", async () => {
   for (const issue of issueOptions(html)) {
-    const res = await postReport(server.base, { machineID: "W4", issue, details: "Test report" });
+    const res = await postReport(server.base, {
+      machineID: "W4",
+      issue,
+      details: "Test report"
+    });
     assert.equal(res.status, 201, `server rejected "${issue}"`);
   }
 });
 
 test("a washer report is saved and listed", async () => {
-  const res = await postReport(server.base, { machineID: "W4", issue: "Won't drain", details: "Water left in the drum" });
+  const res = await postReport(server.base, {
+    machineID: "W4",
+    issue: "Won't drain",
+    details: "Water left in the drum"
+  });
+
   assert.equal(res.status, 201);
   const report = await res.json();
+
   assert.equal(report.machineID, "W4");
   assert.equal(report.issue, "Won't drain");
 
   const reports = await (await fetch(`${server.base}/reports`)).json();
   assert.ok(reports.some((r) => r.id === report.id));
+});
+
+// ----- Machine Picker integration -----
+
+test("washer page includes a machine picker and fetches the hall's machine data", () => {
+  assert.match(html, /<select id="machine"/);
+  assert.match(html, /fetch\("\/machines\/all"/);
+  assert.match(html, /function selectMachine\(id\)/);
+  assert.match(html, /picker.addEventListener\("change"/);
+});
+
+test("machine selection updates the maintenance report ID", () => {
+  assert.match(html, /document.getElementById\("machineId"\).textContent = current.id/);
+  assert.match(html, /machineID: document.getElementById\("machineId"\).textContent/);
 });
