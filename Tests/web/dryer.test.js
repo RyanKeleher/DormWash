@@ -1,3 +1,4 @@
+
 // Tests for the Dryer page (appComponents/dryer.html, shown at "/") and the
 // shared dryer cycle it syncs to (/machines).
 // Run with: npm test   (from the repo root)
@@ -22,7 +23,7 @@ test("GET / shows the dryer page", async () => {
   const { res, html } = await getPage(server.base, "/");
   assert.equal(res.status, 200);
   assert.match(res.headers.get("content-type"), /text\/html/);
-  assert.match(html, /<h1>Dryer 3B Status<\/h1>/);
+  assert.match(html, /<h1 id="machineTitle">Dryer 3B Status<\/h1>/);
 });
 
 test("unknown pages fall back to the dryer page", async () => {
@@ -37,7 +38,8 @@ test("dryer page has the Dryer / Washer / All tabs", () => {
 });
 
 test("dryer reports are for machine 3B", () => {
-  assert.match(html, /Dryer <span id="machineId">3B<\/span>/);
+  assert.match(html, /<span id="machineType">Dryer<\/span> <span id="machineId">3B<\/span>/);
+  assert.match(html, /document.getElementById\("machineId"\).textContent = current.id/);
 });
 
 // ----- Shared dryer cycle -----
@@ -45,6 +47,7 @@ test("dryer reports are for machine 3B", () => {
 test("GET /machines returns the dryer's current cycle", async () => {
   const res = await fetch(`${server.base}/machines`);
   assert.equal(res.status, 200);
+
   const cycle = await res.json();
   assert.equal(cycle.machineName, "Dryer 3B");
   assert.equal(cycle.stage, "Drying");
@@ -52,16 +55,30 @@ test("GET /machines returns the dryer's current cycle", async () => {
   assert.ok(cycle.remainingSeconds >= 0 && cycle.remainingSeconds <= 2700);
 });
 
-test("timeRemaining counts down from the synced cycle start", () => {
-  const tenSecondsAgo = Date.now() - 10_000;
-  const timeRemaining = pageFunction(html, "timeRemaining", { total: 2700, cycleStart: tenSecondsAgo });
-  assert.equal(timeRemaining(), 2690);
+test("timeRemaining counts down from the selected running machine's synced time", () => {
+  const current = { status: "running", remainingSeconds: 2700 };
+  const syncedAt = Date.now() - 10_000;
+
+  const timeRemaining = pageFunction(html, "timeRemaining", { current, syncedAt });
+  assert.ok(Math.abs(timeRemaining() - 2690) <= 1);
 });
 
-test("timeRemaining starts over at 45:00 after the cycle ends", () => {
-  const oneCycleAgo = Date.now() - 2701 * 1000;
-  const timeRemaining = pageFunction(html, "timeRemaining", { total: 2700, cycleStart: oneCycleAgo });
-  assert.equal(timeRemaining(), 2700);
+test("timeRemaining stops at zero rather than automatically restarting", () => {
+  const current = { status: "running", remainingSeconds: 2700 };
+  const syncedAt = Date.now() - 2701_000;
+
+  const timeRemaining = pageFunction(html, "timeRemaining", { current, syncedAt });
+  assert.equal(timeRemaining(), 0);
+});
+
+test("free and done machines do not show a running countdown", () => {
+  for (const status of ["free", "done"]) {
+    const timeRemaining = pageFunction(html, "timeRemaining", {
+      current: { status, remainingSeconds: 1500 },
+      syncedAt: Date.now()
+    });
+    assert.equal(timeRemaining(), 0);
+  }
 });
 
 test("timeString formats seconds as MM:SS", () => {
@@ -79,17 +96,41 @@ test("dryer issue list includes dryer problems", () => {
 
 test("the server accepts every issue the dryer form offers", async () => {
   for (const issue of issueOptions(html)) {
-    const res = await postReport(server.base, { machineID: "3B", issue, details: "Test report" });
+    const res = await postReport(server.base, {
+      machineID: "3B",
+      issue,
+      details: "Test report"
+    });
     assert.equal(res.status, 201, `server rejected "${issue}"`);
   }
 });
 
 test("a dryer report is saved and listed", async () => {
-  const res = await postReport(server.base, { machineID: "3B", issue: "Not heating", details: "Clothes still wet" });
+  const res = await postReport(server.base, {
+    machineID: "3B",
+    issue: "Not heating",
+    details: "Clothes still wet"
+  });
+
   assert.equal(res.status, 201);
   const report = await res.json();
+
   assert.equal(report.machineID, "3B");
 
   const reports = await (await fetch(`${server.base}/reports`)).json();
   assert.ok(reports.some((r) => r.id === report.id));
+});
+
+// ----- Machine Picker integration -----
+
+test("dryer page includes a machine picker and fetches the hall's machine data", () => {
+  assert.match(html, /<select id="machine"/);
+  assert.match(html, /fetch\("\/machines\/all"/);
+  assert.match(html, /function selectMachine\(id\)/);
+  assert.match(html, /picker.addEventListener\("change"/);
+});
+
+test("machine selection updates the maintenance report ID", () => {
+  assert.match(html, /document.getElementById\("machineId"\).textContent = current.id/);
+  assert.match(html, /machineID: document.getElementById\("machineId"\).textContent/);
 });
