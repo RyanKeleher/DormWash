@@ -1,0 +1,386 @@
+diff --git a/README.md b/README.md
+index 9ef08c2..b6b73a0 100644
+--- a/README.md
++++ b/README.md
+@@ -231,7 +231,7 @@ Expected: 10 passing tests. These check `/all` (`appComponents/all.html`): that
+ npm run test:washer
+ ```
+ 
+-Expected: 10 passing tests. These check `/washer` (`appComponents/washer.html`): the 45:00 timer and its `MM:SS` format, the Report a Problem validation rules, and that the server accepts every washer issue in the dropdown.
++Expected: 13 passing tests. These check `/washer` (`appComponents/washer.html`): the 45:00 timer and its `MM:SS` format, the machine dropdown, the Report a Problem validation rules, and that the server accepts every washer issue in the dropdown.
+ 
+ 5. Run only the Dryer page tests.
+ 
+@@ -239,7 +239,7 @@ Expected: 10 passing tests. These check `/washer` (`appComponents/washer.html`):
+ npm run test:dryer
+ ```
+ 
+-Expected: 11 passing tests. These check `/` (`appComponents/dryer.html`) and `/machines`: the shared dryer cycle, the countdown and its restart at 45:00, and that the server accepts every dryer issue in the dropdown.
++Expected: 13 passing tests. These check `/` (`appComponents/dryer.html`) and `/machines`: the shared dryer cycle, the countdown and its restart at 45:00, the machine dropdown, and that the server accepts every dryer issue in the dropdown.
+ 
+ You can also run any one file with Node directly, for example `node --test Tests/web/washer.test.js`. `Tests/web/helpers.js` holds the setup the three files share and isn't a test file itself.
+ 
+diff --git a/Tests/web/dryer.test.js b/Tests/web/dryer.test.js
+index 53ce85a..c02a8eb 100644
+--- a/Tests/web/dryer.test.js
++++ b/Tests/web/dryer.test.js
+@@ -64,6 +64,19 @@ test("timeRemaining starts over at 45:00 after the cycle ends", () => {
+   assert.equal(timeRemaining(), 2700);
+ });
+ 
++// ----- Machine picker -----
++
++test("dryer page has a machine dropdown that reads every machine from /machines/all", () => {
++  assert.match(html, /<select id="machine"/);
++  assert.match(html, /fetch\("\/machines\/all"\)/);
++});
++
++test("dryer page opens Dryer 3B by default and sends washer picks to the Washer page", () => {
++  assert.match(html, /DEFAULT_ID = "3B"/);
++  assert.match(html, /TYPE = "dryer"/);
++  assert.match(html, /OTHER_HOME = "\/washer"/);
++});
++
+ test("timeString formats seconds as MM:SS", () => {
+   const timeString = pageFunction(html, "timeString");
+   assert.equal(timeString(2700), "45:00");
+diff --git a/Tests/web/washer.test.js b/Tests/web/washer.test.js
+index 17cee11..77c6661 100644
+--- a/Tests/web/washer.test.js
++++ b/Tests/web/washer.test.js
+@@ -49,7 +49,26 @@ test("timeString formats seconds as MM:SS", () => {
+ });
+ 
+ test("Smart Cycle Prediction adds 5 minutes to the shown time", () => {
+-  assert.match(html, /ai\.checked \? timeRemaining \+ 300 : timeRemaining/);
++  assert.match(html, /ai\.checked \? left \+ 300 : left/);
++});
++
++test("timeRemaining counts down from the synced start time", () => {
++  const tenSecondsAgo = Date.now() - 10_000;
++  const timeRemaining = pageFunction(html, "timeRemaining", { total: 2700, cycleStart: tenSecondsAgo });
++  assert.equal(timeRemaining(), 2690);
++});
++
++// ----- Machine picker -----
++
++test("washer page has a machine dropdown that reads every machine from /machines/all", () => {
++  assert.match(html, /<select id="machine"/);
++  assert.match(html, /fetch\("\/machines\/all"\)/);
++});
++
++test("washer page opens Washer 4 by default and sends dryer picks to the Dryer page", () => {
++  assert.match(html, /DEFAULT_ID = "W4"/);
++  assert.match(html, /TYPE = "washer"/);
++  assert.match(html, /OTHER_HOME = "\/"/);
+ });
+ 
+ // ----- Report a Problem form -----
+diff --git a/appComponents/dryer.html b/appComponents/dryer.html
+index 3b11df9..8d9d198 100644
+--- a/appComponents/dryer.html
++++ b/appComponents/dryer.html
+@@ -42,6 +42,14 @@
+     .ai-tag { color: var(--purple); font-size: 12px; font-weight: 700; margin-top: 6px; visibility: hidden; }
+     .ai-on .ai-tag { visibility: visible; }
+ 
++    /* ----- Machine picker ----- */
++    .picker { width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 6px; }
++    .picker label { color: var(--muted); font-size: 13px; text-transform: uppercase; margin-left: 4px; }
++    .picker select { width: 100%; background: var(--card); color: var(--text); border: 1px solid var(--line);
++      border-radius: 12px; padding: 12px 14px; font: inherit; font-size: 17px; }
++    .state { font-size: 13px; font-weight: 700; margin-top: 8px; }
++    .state.free { color: var(--green); } .state.running { color: var(--red); } .state.done { color: var(--blue); }
++
+     /* ----- Smart Cycle Prediction card ----- */
+     .panel { width: 100%; max-width: 340px; background: var(--purple-bg); border-radius: 15px; padding: 16px; }
+     .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+@@ -85,6 +93,11 @@
+ <body>
+   <h1>Dryer 3B Status</h1>
+ 
++  <div class="picker">
++    <label for="machine">Machine</label>
++    <select id="machine" aria-label="Choose a washer or dryer"><option>Loading…</option></select>
++  </div>
++
+   <div class="dryer" id="dryer">
+     <div class="door"></div>
+     <div class="glass"></div>
+@@ -95,6 +108,7 @@
+     </svg>
+     <div class="readout">
+       <div class="time" id="time">45:00</div>
++      <div class="state" id="state"></div>
+       <div class="ai-tag">AI Adjusted ✨</div>
+     </div>
+   </div>
+@@ -142,10 +156,17 @@
+   </div>
+ 
+   <script>
+-    // ----- Dryer timer (synced to the shared cycle on the server, +5 min when Smart Cycle Prediction is on) -----
++    // ----- Machine picker and timer (every washer and dryer in the hall, synced to /machines/all; +5 min when Smart Cycle Prediction is on) -----
+     const MAX_DETAILS = 500;
++    const TYPE = "dryer", DEFAULT_ID = "3B", OTHER_TYPE = "washer", OTHER_HOME = "/washer";
++    const LABELS = { free: "Free", running: "Running", done: "Done" };
++    const NOTES = { free: "Available now", running: "Cycle in progress", done: "Waiting for pickup" };
+     const ai = document.getElementById("ai");
+-    let total = 2700, cycleStart = Date.now(), loaded = false;
++    const picker = document.getElementById("machine");
++    const embedded = window.top !== window.self;   // inside the "/all" screen
++    let machines = [], current = null;
++    let total = 2700, cycleStart = Date.now(), loaded = false, syncing = false, lastTry = 0;
++    let wantedId = decodeURIComponent(location.hash.slice(1)) || DEFAULT_ID;
+ 
+     function timeString(t) {
+       return String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0");
+@@ -157,20 +178,83 @@
+       return total - (((elapsed % period) + period) % period);
+     }
+     function render() {
+-      const left = loaded ? timeRemaining() : total;
+-      const shown = ai.checked ? left + 300 : left;
+-      document.getElementById("time").textContent = timeString(shown);
+-      document.getElementById("dryer").classList.toggle("ai-on", ai.checked);
++      const status = current ? current.status : null;
++      let text = timeString(total);
++      if (loaded && !status) text = "--:--";
++      else if (status === "running") {
++        // Once the cycle has run out, ask the server what the machine is doing now
++        const over = (Date.now() - cycleStart) / 1000 > total;
++        if (over) sync();
++        const left = over ? 0 : timeRemaining();
++        const shown = ai.checked ? left + 300 : left;
++        text = timeString(shown);
++      } else if (status) text = LABELS[status];
++      document.getElementById("time").textContent = text;
++      document.getElementById("dryer").classList.toggle("ai-on", ai.checked && status === "running");
++      const state = document.getElementById("state");
++      state.textContent = status ? NOTES[status] : "";
++      state.className = "state " + (status || "");
++    }
++
++    // Fill the dropdown once, then only update each option's label so an open menu isn't disturbed
++    function buildPicker() {
++      if (!picker.dataset.ready) {
++        picker.innerHTML = "";
++        for (const [type, label] of [[TYPE, TYPE === "washer" ? "Washers" : "Dryers"], [OTHER_TYPE, OTHER_TYPE === "washer" ? "Washers" : "Dryers"]]) {
++          if (embedded && type !== TYPE) continue;   // on the "/all" screen, stay on this page
++          const group = document.createElement("optgroup");
++          group.label = label;
++          for (const m of machines.filter(x => x.type === type)) {
++            const option = document.createElement("option");
++            option.value = m.id;
++            group.appendChild(option);
++          }
++          picker.appendChild(group);
++        }
++        picker.dataset.ready = "1";
++      }
++      for (const option of picker.options) {
++        const m = machines.find(x => x.id === option.value);
++        if (m) option.textContent = m.name + " · " + LABELS[m.status];
++      }
++    }
++
++    // Show the machine picked in the dropdown (or the one in the page's #link)
++    function applyList(list) {
++      machines = list;
++      loaded = true;
++      buildPicker();
++      const wanted = machines.find(m => m.id === wantedId);
++      if (wanted && wanted.type === OTHER_TYPE && !embedded) {
++        location.replace(OTHER_HOME + "#" + encodeURIComponent(wanted.id));   // that machine lives on the other page
++        return;
++      }
++      current = (wanted && wanted.type === TYPE ? wanted : null)
++        || machines.find(m => m.id === DEFAULT_ID) || machines.find(m => m.type === TYPE) || null;
++      if (!current) return render();
++      wantedId = current.id;
++      picker.value = current.id;
++      document.querySelector("h1").textContent = current.name + " Status";
++      document.title = "DormWash · " + current.name;
++      document.getElementById("machineId").textContent = current.id;
++      if (current.status === "running") {
++        total = current.totalSeconds || 2700;
++        cycleStart = Date.now() - (total - current.remainingSeconds) * 1000;
++      }
++      if (!embedded) history.replaceState(null, "", "#" + encodeURIComponent(current.id));
++      render();
+     }
+     async function sync() {
++      if (syncing || Date.now() - lastTry < 1000) return;
++      syncing = true; lastTry = Date.now();
+       try {
+-        const data = await (await fetch("/machines")).json();
+-        total = data.totalSeconds || 2700;
+-        cycleStart = Date.now() - (total - data.remainingSeconds) * 1000;
+-        loaded = true;
+-        render();
++        applyList(await (await fetch("/machines/all")).json());
+       } catch { /* keep counting with the last known time */ }
++      finally { syncing = false; }
+     }
++    picker.addEventListener("change", () => { wantedId = picker.value; applyList(machines); });
++    // Back/forward or an edited #link
++    window.addEventListener("hashchange", () => { wantedId = decodeURIComponent(location.hash.slice(1)) || DEFAULT_ID; applyList(machines); });
+     ai.addEventListener("change", render);
+     setInterval(render, 250);
+     setInterval(sync, 30000);
+diff --git a/appComponents/washer.html b/appComponents/washer.html
+index 656a82c..5ad2f1b 100644
+--- a/appComponents/washer.html
++++ b/appComponents/washer.html
+@@ -41,6 +41,14 @@
+     .ai-tag { color: var(--purple); font-size: 12px; font-weight: 700; margin-top: 6px; visibility: hidden; }
+     .ai-on .ai-tag { visibility: visible; }
+ 
++    /* ----- Machine picker ----- */
++    .picker { width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 6px; }
++    .picker label { color: var(--muted); font-size: 13px; text-transform: uppercase; margin-left: 4px; }
++    .picker select { width: 100%; background: var(--card); color: var(--text); border: 1px solid var(--line);
++      border-radius: 12px; padding: 12px 14px; font: inherit; font-size: 17px; }
++    .state { font-size: 13px; font-weight: 700; margin-top: 8px; }
++    .state.free { color: var(--green); } .state.running { color: var(--red); } .state.done { color: var(--blue); }
++
+     /* ----- Smart Cycle Prediction card ----- */
+     .panel { width: 100%; max-width: 340px; background: var(--purple-bg); border-radius: 15px; padding: 16px; }
+     .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+@@ -84,6 +92,11 @@
+ <body>
+   <h1>Washer #1 Status</h1>
+ 
++  <div class="picker">
++    <label for="machine">Machine</label>
++    <select id="machine" aria-label="Choose a washer or dryer"><option>Loading…</option></select>
++  </div>
++
+   <div class="washer" id="washer">
+     <div class="door"></div>
+     <div class="glass"></div>
+@@ -94,6 +107,7 @@
+     </svg>
+     <div class="readout">
+       <div class="time" id="time">45:00</div>
++      <div class="state" id="state"></div>
+       <div class="ai-tag">AI Adjusted ✨</div>
+     </div>
+   </div>
+@@ -142,21 +156,110 @@
+   </div>
+ 
+   <script>
+-    // ----- Washer timer (45:00 counting down, +5 min when Smart Cycle Prediction is on) -----
++    // ----- Machine picker and timer (every washer and dryer in the hall, synced to /machines/all; +5 min when Smart Cycle Prediction is on) -----
+     const MAX_DETAILS = 500;
+-    let timeRemaining = 2700;
++    const TYPE = "washer", DEFAULT_ID = "W4", OTHER_TYPE = "dryer", OTHER_HOME = "/";
++    const LABELS = { free: "Free", running: "Running", done: "Done" };
++    const NOTES = { free: "Available now", running: "Cycle in progress", done: "Waiting for pickup" };
+     const ai = document.getElementById("ai");
++    const picker = document.getElementById("machine");
++    const embedded = window.top !== window.self;   // inside the "/all" screen
++    let machines = [], current = null;
++    let total = 2700, cycleStart = Date.now(), loaded = false, syncing = false, lastTry = 0;
++    let wantedId = decodeURIComponent(location.hash.slice(1)) || DEFAULT_ID;
+ 
+     function timeString(t) {
+       return String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0");
+     }
++    // Worked out from the clock so it stays right even if the browser pauses the page
++    function timeRemaining() {
++      const period = total + 1;
++      const elapsed = Math.floor((Date.now() - cycleStart) / 1000);
++      return total - (((elapsed % period) + period) % period);
++    }
+     function render() {
+-      const shown = ai.checked ? timeRemaining + 300 : timeRemaining;
+-      document.getElementById("time").textContent = timeString(shown);
+-      document.getElementById("washer").classList.toggle("ai-on", ai.checked);
++      const status = current ? current.status : null;
++      let text = timeString(total);
++      if (loaded && !status) text = "--:--";
++      else if (status === "running") {
++        // Once the cycle has run out, ask the server what the machine is doing now
++        const over = (Date.now() - cycleStart) / 1000 > total;
++        if (over) sync();
++        const left = over ? 0 : timeRemaining();
++        const shown = ai.checked ? left + 300 : left;
++        text = timeString(shown);
++      } else if (status) text = LABELS[status];
++      document.getElementById("time").textContent = text;
++      document.getElementById("washer").classList.toggle("ai-on", ai.checked && status === "running");
++      const state = document.getElementById("state");
++      state.textContent = status ? NOTES[status] : "";
++      state.className = "state " + (status || "");
++    }
++
++    // Fill the dropdown once, then only update each option's label so an open menu isn't disturbed
++    function buildPicker() {
++      if (!picker.dataset.ready) {
++        picker.innerHTML = "";
++        for (const [type, label] of [[TYPE, TYPE === "washer" ? "Washers" : "Dryers"], [OTHER_TYPE, OTHER_TYPE === "washer" ? "Washers" : "Dryers"]]) {
++          if (embedded && type !== TYPE) continue;   // on the "/all" screen, stay on this page
++          const group = document.createElement("optgroup");
++          group.label = label;
++          for (const m of machines.filter(x => x.type === type)) {
++            const option = document.createElement("option");
++            option.value = m.id;
++            group.appendChild(option);
++          }
++          picker.appendChild(group);
++        }
++        picker.dataset.ready = "1";
++      }
++      for (const option of picker.options) {
++        const m = machines.find(x => x.id === option.value);
++        if (m) option.textContent = m.name + " · " + LABELS[m.status];
++      }
++    }
++
++    // Show the machine picked in the dropdown (or the one in the page's #link)
++    function applyList(list) {
++      machines = list;
++      loaded = true;
++      buildPicker();
++      const wanted = machines.find(m => m.id === wantedId);
++      if (wanted && wanted.type === OTHER_TYPE && !embedded) {
++        location.replace(OTHER_HOME + "#" + encodeURIComponent(wanted.id));   // that machine lives on the other page
++        return;
++      }
++      current = (wanted && wanted.type === TYPE ? wanted : null)
++        || machines.find(m => m.id === DEFAULT_ID) || machines.find(m => m.type === TYPE) || null;
++      if (!current) return render();
++      wantedId = current.id;
++      picker.value = current.id;
++      document.querySelector("h1").textContent = current.name + " Status";
++      document.title = "DormWash · " + current.name;
++      document.getElementById("machineId").textContent = current.id;
++      if (current.status === "running") {
++        total = current.totalSeconds || 2700;
++        cycleStart = Date.now() - (total - current.remainingSeconds) * 1000;
++      }
++      if (!embedded) history.replaceState(null, "", "#" + encodeURIComponent(current.id));
++      render();
++    }
++    async function sync() {
++      if (syncing || Date.now() - lastTry < 1000) return;
++      syncing = true; lastTry = Date.now();
++      try {
++        applyList(await (await fetch("/machines/all")).json());
++      } catch { /* keep counting with the last known time */ }
++      finally { syncing = false; }
+     }
++    picker.addEventListener("change", () => { wantedId = picker.value; applyList(machines); });
++    // Back/forward or an edited #link
++    window.addEventListener("hashchange", () => { wantedId = decodeURIComponent(location.hash.slice(1)) || DEFAULT_ID; applyList(machines); });
+     ai.addEventListener("change", render);
+-    setInterval(() => { timeRemaining = timeRemaining > 0 ? timeRemaining - 1 : 2700; render(); }, 1000);
++    setInterval(render, 250);
++    setInterval(sync, 30000);
++    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sync(); });
++    sync();
+     render();
+ 
+     // ----- Report a Problem sheet -----
