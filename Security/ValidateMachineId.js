@@ -10,3 +10,4 @@ function validateMachineId(req, res, next) {
 
   next();
 }
+module.exports = validateMachineId;
