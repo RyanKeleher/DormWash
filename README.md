@@ -388,6 +388,7 @@ Every push and pull request runs the [CI/CD workflow](.github/workflows/ci-cd.ym
 | **iOS build & tests** | Builds the SwiftUI code on a Mac runner and runs the unit tests in `Tests/DormWashTests` on an iPhone simulator |
 | **Server smoke test** | Installs the server in `server/` and checks every endpoint with `npm test` |
 | **Web page tests** | Starts `server.js` and runs the Reports, Washer, Dryer, Hall and status tests in `Tests/web` |
+| **Security demos** | Compiles and runs every Java demo in `Security/`, so a demo that stops compiling or crashes shows as a red check |
 | **Deploy** | Runs only on `main`, after all checks pass. It packages the server as a downloadable build, and redeploys on Render if a `RENDER_DEPLOY_HOOK_URL` repository secret is set |
 
 Render also redeploys `server.js` automatically whenever `main` changes.
@@ -400,7 +401,7 @@ The **CI/CD badge** at the top shows the latest finished run on `main`. If you p
 
 ##  Security Demos
 
-The `Security/` folder holds stand-alone examples of common weaknesses ([CWE](https://cwe.mitre.org/)) set in DormWash, each showing the vulnerable version and the fix. They aren't part of the app or the CI build.
+The `Security/` folder holds stand-alone examples of common weaknesses ([CWE](https://cwe.mitre.org/)) set in DormWash, each showing the vulnerable version and the fix. They aren't part of the app, but CI compiles and runs every one of them (the **Security demos** job).
 
 | File | Weakness | Example |
 |---|---|---|
@@ -409,7 +410,7 @@ The `Security/` folder holds stand-alone examples of common weaknesses ([CWE](ht
 | `OutOfBoundsRead.java` | CWE-125: Out-of-bounds Read | Unchecked dryer numbers and hour slots from the client |
 | `ValidateMachineId.js` | Input validation | Express middleware that only accepts positive whole-number machine IDs (tested in `Tests/web/validateMachineId.test.js`) |
 
-Run a Java demo with `javac <File>.java && java <ClassName>` (note `MissingAuthorization.java` declares the class `DormWashAuthorizationDemo`, so rename the file or the class before compiling).
+Run a Java demo from the `Security/` folder with `javac <Name>.java && java <Name>`, for example `javac OutOfBoundsRead.java && java OutOfBoundsRead`. When you add a demo, give its public class the same name as the file, or it won't compile.
 
 ---
 
