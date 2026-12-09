@@ -2,7 +2,7 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { getMachines } = require("./machines");
+const { createMachineStore } = require("./machines");
 const { createReportStore } = require("./reports");
 
 // Tabs added to the top of each page so you can switch between them.
@@ -37,6 +37,9 @@ const reportsPage = page("reports.html"); // maintenance reports, shown at "/rep
 
 // Maintenance reports, saved to data/reports.json (see reports.js)
 const reports = createReportStore();
+
+// What every washer and dryer is doing, saved to data/machines.json (see machines.js)
+const machines = createMachineStore();
 
 // ----- Staff sign-in -----
 // Students can send reports and see their status. Only staff can change the
@@ -115,11 +118,13 @@ function readJson(req, callback) {
   });
 }
 
-// ----- Demo dryer cycle -----
+// ----- Demo cycle for the iOS status screen (GET /machines) -----
 
 const port = process.env.PORT || 3000;
 
-// Demo cycle: runs 45:00 down to 0:00, then starts over at 45:00.
+// Demo cycle used only by the iOS status screen: runs 45:00 down to 0:00,
+// then starts over at 45:00. The website's machines don't use it; they're
+// started and stopped with the Start / Picked Up / Cancel buttons.
 // It's based on the clock, so every viewer sees the same time and
 // a server restart doesn't reset it.
 const CYCLE_SECONDS = 45 * 60;
@@ -148,11 +153,23 @@ const server = http.createServer((req, res) => {
   }
 
   // Machines
-  if (method === "GET" && route === "/machines/all") return sendJson(res, 200, getMachines());
+  if (method === "GET" && route === "/machines/all") return sendJson(res, 200, machines.list());
+
+  // The Washer and Dryer tabs' buttons. Anyone can use them.
+  //   POST /machines/W2/start       free -> running
+  //   POST /machines/W2/picked-up   done -> free
+  //   POST /machines/W2/cancel      running -> free
+  const action = route.match(/^\/machines\/([A-Za-z0-9]{1,10})\/(start|picked-up|cancel)$/);
+  if (method === "POST" && action) {
+    const [, id, name] = action;
+    const result = name === "start" ? machines.start(id) : name === "picked-up" ? machines.pickUp(id) : machines.cancel(id);
+    if (result.error) return sendJson(res, result.code, { error: result.error });
+    return sendJson(res, 200, result.machine);
+  }
 
   if (method === "GET" && route === "/machines") {
     return sendJson(res, 200, {
-      machineName: "Dryer 3B",
+      machineName: "Dryer 3",
       stage: "Drying",
       remainingSeconds: secondsLeftInCycle(),
       totalSeconds: CYCLE_SECONDS
@@ -210,5 +227,6 @@ const server = http.createServer((req, res) => {
 server.listen(port, () => {
   console.log(`Server running on port ${port}`);
   console.log(`Reports are saved in ${reports.file}`);
+  console.log(`Machine states are saved in ${machines.file}`);
   if (!ADMIN_PASSWORD) console.log("No ADMIN_PASSWORD set, so staff can't change report statuses.");
 });

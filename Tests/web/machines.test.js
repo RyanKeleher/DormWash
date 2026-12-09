@@ -4,10 +4,12 @@
 
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const { startServer, getPage, pageFunction } = require("./helpers");
 const {
-  MACHINES, CYCLE_SECONDS, DONE_SECONDS, SCHEDULE_SECONDS,
-  statusAt, getMachines, isValidMachine, summarize,
+  MACHINES, CYCLE_SECONDS, statusAt, createMachineStore, isValidMachine, summarize,
 } = require("../../machines");
 
 let server;
@@ -20,17 +22,28 @@ before(async () => {
 
 after(() => server && server.stop());
 
-// A fixed moment to test against, so results don't depend on when tests run.
-// 4,200,000 s is a whole number of schedules, so every machine is at its offset.
-const T0 = SCHEDULE_SECONDS * 1000 * 1000;
-const at = (seconds) => T0 + seconds * 1000;
-const machine = (id) => MACHINES.find((m) => m.id === id);
+// A machine store saved to a new temporary file, for testing without a server.
+// Times are passed in (T0, T0 + ...), so results don't depend on when tests run.
+const T0 = 1_800_000_000_000;
+const minutes = (n) => n * 60 * 1000;
+function tempStore() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dormwash-machines-"));
+  const file = path.join(dir, "machines.json");
+  return { store: createMachineStore(file), file, dir };
+}
 
-// ----- The machine list -----
+// ----- The machines -----
 
-test("there are washers and dryers", () => {
-  const types = new Set(getMachines(T0).map((m) => m.type));
-  assert.deepEqual([...types].sort(), ["dryer", "washer"]);
+test("there are 4 washers and 4 dryers, named and numbered in order", () => {
+  assert.deepEqual(MACHINES.map((m) => `${m.id} ${m.name}`), [
+    "W1 Washer 1", "W2 Washer 2", "W3 Washer 3", "W4 Washer 4",
+    "D1 Dryer 1", "D2 Dryer 2", "D3 Dryer 3", "D4 Dryer 4",
+  ]);
+});
+
+test("machine names are all different", () => {
+  const names = MACHINES.map((m) => m.name);
+  assert.equal(new Set(names).size, names.length);
 });
 
 test("machine ids are all different", () => {
@@ -38,46 +51,165 @@ test("machine ids are all different", () => {
   assert.equal(new Set(ids).size, ids.length);
 });
 
-test("every machine is valid at every minute of a full schedule", () => {
-  for (let s = 0; s < SCHEDULE_SECONDS; s += 60) {
-    for (const m of getMachines(at(s))) {
-      assert.ok(isValidMachine(m), `${m.id} is invalid at ${s}s: ${JSON.stringify(m)}`);
+test("a washer cycle is 30 minutes and a dryer cycle is 45 minutes", () => {
+  assert.deepEqual(CYCLE_SECONDS, { washer: 1800, dryer: 2700 });
+});
+
+test("every machine starts free", () => {
+  const { store, dir } = tempStore();
+  try {
+    assert.deepEqual(summarize(store.list(T0)), { free: 8, running: 0, done: 0 });
+    for (const m of store.list(T0)) assert.ok(isValidMachine(m), JSON.stringify(m));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ----- Start, Picked Up, Cancel -----
+
+test("Start runs a washer for 30:00, counting down, then it's done", () => {
+  const { store, dir } = tempStore();
+  try {
+    const { machine } = store.start("W2", T0);
+    assert.equal(machine.status, "running");
+    assert.equal(machine.remainingSeconds, 1800);
+    assert.equal(machine.totalSeconds, 1800);
+    assert.equal(store.get("W2", T0 + 10_000).remainingSeconds, 1790);
+    assert.ok(isValidMachine(store.get("W2", T0 + 10_000)));
+    assert.equal(store.get("W2", T0 + minutes(30) - 1).status, "running");
+    assert.equal(store.get("W2", T0 + minutes(30)).status, "done");
+    assert.equal(store.get("W2", T0 + minutes(30)).remainingSeconds, undefined);
+    // Other machines aren't touched
+    assert.equal(store.get("W1", T0).status, "free");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("Start runs a dryer for 45:00", () => {
+  const { store, dir } = tempStore();
+  try {
+    assert.equal(store.start("D3", T0).machine.remainingSeconds, 2700);
+    assert.equal(store.get("D3", T0 + minutes(44)).status, "running");
+    assert.equal(store.get("D3", T0 + minutes(45)).status, "done");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a done machine stays done until someone taps Picked Up", () => {
+  const { store, dir } = tempStore();
+  try {
+    store.start("W1", T0);
+    assert.equal(store.get("W1", T0 + minutes(600)).status, "done");
+    const { machine } = store.pickUp("W1", T0 + minutes(600));
+    assert.equal(machine.status, "free");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("Cancel stops a running machine and makes it free", () => {
+  const { store, dir } = tempStore();
+  try {
+    store.start("D1", T0);
+    assert.equal(store.cancel("D1", T0 + minutes(5)).machine.status, "free");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("each button only works in the right state", () => {
+  const { store, dir } = tempStore();
+  try {
+    // Free: no Picked Up, no Cancel
+    assert.deepEqual(store.pickUp("W1", T0), { error: "Washer 1 is already empty.", code: 409 });
+    assert.deepEqual(store.cancel("W1", T0), { error: "Washer 1 isn't running.", code: 409 });
+    // Running: no Start, no Picked Up
+    store.start("W1", T0);
+    assert.deepEqual(store.start("W1", T0 + 1000), { error: "Washer 1 is already running.", code: 409 });
+    assert.deepEqual(store.pickUp("W1", T0 + 1000), { error: "Washer 1 isn't finished yet.", code: 409 });
+    // Done: no Start, no Cancel
+    const later = T0 + minutes(31);
+    assert.deepEqual(store.start("W1", later), { error: "Washer 1 still has laundry in it. Tap Picked Up first.", code: 409 });
+    assert.deepEqual(store.cancel("W1", later), { error: "Washer 1 isn't running.", code: 409 });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("unknown machines are reported as not found", () => {
+  const { store, dir } = tempStore();
+  try {
+    for (const action of ["start", "pickUp", "cancel"]) {
+      assert.deepEqual(store[action]("ZZ9", T0), { error: "Machine not found.", code: 404 });
     }
-  }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("at least one machine is always free", () => {
-  for (let s = 0; s < SCHEDULE_SECONDS; s += 30) {
-    assert.ok(summarize(getMachines(at(s))).free >= 1, `nothing free at ${s}s`);
-  }
+test("machine states are saved, so a restart keeps them", () => {
+  const { store, file, dir } = tempStore();
+  try {
+    store.start("W3", T0);
+    store.start("D2", T0);
+    store.cancel("D2", T0 + 1000);
+    const reloaded = createMachineStore(file);
+    assert.equal(reloaded.get("W3", T0 + minutes(10)).status, "running");
+    assert.equal(reloaded.get("W3", T0 + minutes(10)).remainingSeconds, 1200);
+    assert.equal(reloaded.get("D2", T0 + minutes(10)).status, "free");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-// ----- One machine's status over time -----
-
-test("a machine goes running, then done, then free, then running again", () => {
-  const w1 = machine("W1");
-  assert.equal(statusAt(w1, at(0)).status, "running");
-  assert.equal(statusAt(w1, at(CYCLE_SECONDS)).status, "done");
-  assert.equal(statusAt(w1, at(CYCLE_SECONDS + DONE_SECONDS)).status, "free");
-  assert.equal(statusAt(w1, at(SCHEDULE_SECONDS)).status, "running");
+test("a broken or unknown saved file starts with every machine free", () => {
+  const { file, dir } = tempStore();
+  try {
+    fs.writeFileSync(file, JSON.stringify({ W1: "yesterday", XX: 5, D1: T0 }));
+    const store = createMachineStore(file);
+    assert.equal(store.get("W1", T0).status, "free");
+    assert.equal(store.get("D1", T0).status, "running");
+    assert.equal(store.list(T0).length, 8);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("a running machine counts down one second per second", () => {
-  const w1 = machine("W1");
-  assert.equal(statusAt(w1, at(0)).remainingSeconds, CYCLE_SECONDS);
-  assert.equal(statusAt(w1, at(10)).remainingSeconds, CYCLE_SECONDS - 10);
+test("statusAt: free when not started, running, then done", () => {
+  const w = MACHINES[0];
+  assert.equal(statusAt(w, null, T0).status, "free");
+  assert.equal(statusAt(w, T0, T0).status, "running");
+  assert.equal(statusAt(w, T0, T0 + minutes(30)).status, "done");
 });
 
-test("free and done machines have no countdown", () => {
-  const w1 = machine("W1");
-  assert.equal(statusAt(w1, at(CYCLE_SECONDS)).remainingSeconds, undefined);
-  assert.equal(statusAt(w1, at(CYCLE_SECONDS + DONE_SECONDS)).remainingSeconds, undefined);
+// ----- The buttons through the server -----
+
+function press(base, id, action) {
+  return fetch(`${base}/machines/${id}/${action}`, { method: "POST" });
+}
+
+test("POST /machines/:id/start, /cancel and /picked-up change the machine for everyone", async () => {
+  let res = await press(server.base, "W4", "start");
+  assert.equal(res.status, 200);
+  const started = await res.json();
+  assert.equal(started.status, "running");
+  assert.equal(started.totalSeconds, 1800);
+
+  // Everyone sees it: the list the Hall page and other tabs load
+  let list = await (await fetch(`${server.base}/machines/all`)).json();
+  assert.equal(list.find((m) => m.id === "W4").status, "running");
+
+  // Starting it again is refused with a message
+  res = await press(server.base, "W4", "start");
+  assert.equal(res.status, 409);
+  assert.equal((await res.json()).error, "Washer 4 is already running.");
+
+  res = await press(server.base, "W4", "cancel");
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).status, "free");
+
+  res = await press(server.base, "W4", "picked-up");
+  assert.equal(res.status, 409);
+  assert.equal((await res.json()).error, "Washer 4 is already empty.");
+
+  list = await (await fetch(`${server.base}/machines/all`)).json();
+  assert.equal(list.find((m) => m.id === "W4").status, "free");
 });
 
-test("Dryer 3B is always running", () => {
-  for (let s = 0; s < SCHEDULE_SECONDS; s += 60) {
-    assert.equal(statusAt(machine("3B"), at(s)).status, "running");
-  }
+test("pressing a button on an unknown machine says so", async () => {
+  const res = await press(server.base, "ZZ9", "start");
+  assert.equal(res.status, 404);
+  assert.equal((await res.json()).error, "Machine not found.");
+});
+
+test("GET /machines (iOS status screen) still sends its demo cycle", async () => {
+  const cycle = await (await fetch(`${server.base}/machines`)).json();
+  assert.equal(cycle.totalSeconds, 2700);
+  assert.ok(cycle.remainingSeconds >= 0 && cycle.remainingSeconds <= 2700);
 });
 
 // ----- isValidMachine -----
@@ -130,13 +262,6 @@ test("GET /machines/all returns every machine as JSON", async () => {
   const list = await res.json();
   assert.equal(list.length, MACHINES.length);
   for (const m of list) assert.ok(isValidMachine(m), `bad machine from server: ${JSON.stringify(m)}`);
-});
-
-test("Dryer 3B in the list matches the Dryer page's timer", async () => {
-  const list = await (await fetch(`${server.base}/machines/all`)).json();
-  const cycle = await (await fetch(`${server.base}/machines`)).json();
-  const dryer = list.find((m) => m.id === "3B");
-  assert.ok(Math.abs(dryer.remainingSeconds - cycle.remainingSeconds) <= 1);
 });
 
 // ----- The Hall page -----

@@ -88,7 +88,7 @@ Three questions drove our research:
 | **Live cycle status (iOS)**: the status screen loads the current cycle from the live server and counts it down, with pull-to-refresh and a live/offline indicator | `appComponents/DormWashStatusView.swift` |
 | **Washer screen (iOS)**: animated drum with the cycle time and a *Smart Cycle Prediction* toggle (a mock-up that adds 5 minutes) | `appComponents/WasherTimerView.swift` |
 | **Report a Problem (iOS)**: pick an issue (won't start, leaking, won't drain, door stuck, other), add details, and the form checks the input before sending | `appComponents/WasherTimerView.swift` |
-| **Dryer and Washer web pages**: a live countdown for the machine you pick from a dropdown, plus a Report a Problem form that sends to the server | `appComponents/dryer.html`, `appComponents/washer.html` |
+| **Dryer and Washer web pages**: one machine at a time, picked from a dropdown of just that tab's machines (it remembers yours), with a live countdown, big **Start** and **Picked Up** buttons, a smaller **Cancel** button, and a Report a Problem form that sends to the server | `appComponents/dryer.html`, `appComponents/washer.html` |
 | **Laundry Room (Hall) page**: every washer and dryer in the hall and whether it's free, running or done, with live countdowns | `appComponents/hall.html` |
 | **Reports tab**: every maintenance report and its status. Students see the list; staff sign in with a password to mark a report *Maintenance Needed*, *Being Worked On* or *Fixed* | `appComponents/reports.html` |
 | **Automated checks**: every push and pull request builds the iOS code, runs its unit tests, tests every web page and smoke-tests the server | `.github/workflows/ci-cd.yml` |
@@ -100,7 +100,7 @@ Three questions drove our research:
 - Cycle completion tracking to discourage machine-hogging
 - Usage data to help facilities staff spot broken or overused machines
 
-> **Note:** The machines are a demo. The server simulates seven machines (washers W1–W4, dryers D1, D2 and 3B) on a repeating schedule; Dryer 3B is always running a 45-minute cycle. Reports from the web pages are saved on the server, but the iOS Report a Problem form doesn't send to the server yet. The feature set will keep evolving as the project moves from product vision into design and development.
+> **How machines work:** the laundry room has 4 washers (Washer 1–4, IDs W1–W4) and 4 dryers (Dryer 1–4, IDs D1–D4). Every machine starts **free**. On the Washer or Dryer tab, **Start** runs it for everyone (30 minutes for a washer, 45 for a dryer), it turns **done** when the time runs out, and **Picked Up** makes it free again. **Cancel** stops a running cycle after an "Are you sure?". The Hall page and every other viewer see the change. Reports from the web pages are saved on the server, but the iOS Report a Problem form doesn't send to the server yet, and the older iOS status screen still shows its own repeating 45-minute demo cycle from `GET /machines`.
 
 ---
 
@@ -109,7 +109,7 @@ Three questions drove our research:
 ```mermaid
 flowchart LR
     A["📱 iOS app<br/>(SwiftUI)"] <-- "/machines" --> S["🖥️ DormWash server<br/>server.js on Render"]
-    B["🌐 Web browser<br/>Dryer · Washer · Hall · Reports"] <-- "pages, /machines/all, /api/reports" --> S
+    B["🌐 Web browser<br/>Dryer · Washer · Hall · Reports"] <-- "pages, /machines/all, /machines/:id/start…, /api/reports" --> S
     S -- "saves reports" --> D[("data/reports.json")]
     G["🐙 GitHub<br/>main branch"] -- "auto-deploy" --> S
 ```
@@ -140,12 +140,12 @@ DormWash/
 │       ├── reports.test.js          # Reports tab, /api/reports, staff sign-in
 │       ├── washer.test.js           # Washer page
 │       ├── dryer.test.js            # Dryer page and /machines
-│       ├── machines.test.js         # Hall page, machines.js and /machines/all
+│       ├── machines.test.js         # Hall page, machines.js, /machines/all and the Start / Picked Up / Cancel endpoints
 │       ├── status.test.js           # /status health check
 │       └── validateMachineId.test.js
 ├── Security/                        # CWE examples written for the DormWash domain (see Security Demos)
 ├── server.js                        # The live server on Render (web pages + /machines + /api/reports + /status)
-├── machines.js                      # The demo machines and their free / running / done status
+├── machines.js                      # The 8 machines, their free / running / done state, and Start / Picked Up / Cancel
 ├── reports.js                       # Maintenance reports: checks them, saves them to data/reports.json
 ├── package.json                     # Start and test scripts for server.js
 ├── .nvmrc                           # Node version (22) for `nvm use`
@@ -231,14 +231,14 @@ There is nothing to `npm install`. The page tests use Node's built-in test runne
 npm test
 ```
 
-Expected: 80 passing tests across the six files in `Tests/web/`. Each file starts its own copy of `server.js` on its own port (4101–4108), so you don't need `npm start` running first, and no internet connection is needed.
+Expected: 104 passing tests across the six files in `Tests/web/`. Each file starts its own copy of `server.js` on its own port (4101–4108), so you don't need `npm start` running first, and no internet connection is needed.
 
 | File | Script | Tests |
 |---|---|---|
 | `reports.test.js` | `npm run test:reports` | 23 |
-| `machines.test.js` (Hall) | `npm run test:hall` | 24 |
-| `dryer.test.js` | `npm run test:dryer` | 16 |
-| `washer.test.js` | `npm run test:washer` | 14 |
+| `machines.test.js` (Hall + machine buttons) | `npm run test:hall` | 32 |
+| `dryer.test.js` | `npm run test:dryer` | 24 |
+| `washer.test.js` | `npm run test:washer` | 22 |
 | `validateMachineId.test.js` | | 2 |
 | `status.test.js` | | 1 |
 
@@ -258,7 +258,7 @@ Expected: 23 passing tests. These check `/reports` (`appComponents/reports.html`
 npm run test:washer
 ```
 
-Expected: 14 passing tests. These check `/washer` (`appComponents/washer.html`): the 45:00 timer and its `MM:SS` format, the Report a Problem validation rules, and that the server accepts every washer issue in the dropdown.
+Expected: 22 passing tests. These check `/washer` (`appComponents/washer.html`): the dropdown lists only washers, the tab shows one washer and remembers yours, the Start / Picked Up / Cancel buttons and when each can be used, the timer and its `MM:SS` format, the Report a Problem validation rules, and that the server accepts every washer issue in the dropdown.
 
 5. Run only the Dryer page tests.
 
@@ -266,7 +266,7 @@ Expected: 14 passing tests. These check `/washer` (`appComponents/washer.html`):
 npm run test:dryer
 ```
 
-Expected: 16 passing tests. These check `/` (`appComponents/dryer.html`) and `/machines`: the shared dryer cycle, the countdown and its restart at 45:00, and that the server accepts every dryer issue in the dropdown.
+Expected: 24 passing tests. These check `/` (`appComponents/dryer.html`) and `/machines`: the dropdown lists only dryers, the tab shows one dryer and remembers yours, the Start / Picked Up / Cancel buttons and when each can be used, the shared dryer cycle, the countdown and its restart at 45:00, and that the server accepts every dryer issue in the dropdown.
 
 6. Run only the Hall page tests.
 
@@ -274,7 +274,7 @@ Expected: 16 passing tests. These check `/` (`appComponents/dryer.html`) and `/m
 npm run test:hall
 ```
 
-Expected: 24 passing tests. These check `/hall` (`appComponents/hall.html`), `machines.js` and `/machines/all`: every machine is valid at every minute of the schedule, at least one machine is always free, countdowns tick one second per second, and machine names are escaped before they're shown.
+Expected: 32 passing tests. These check `/hall` (`appComponents/hall.html`), `machines.js`, `/machines/all` and the Start / Picked Up / Cancel endpoints: 4 washers and 4 dryers with different names, every machine starts free, Start runs a washer for 30:00 and a dryer for 45:00, each button only works in the right state, machine states survive a restart, and machine names are escaped before they're shown.
 
 You can also run any one file with Node directly, for example `node --test Tests/web/washer.test.js`. `Tests/web/helpers.js` holds the setup the test files share and isn't a test file itself.
 
@@ -288,7 +288,7 @@ cd DormWash
 npm test
 ```
 
-You should see `ℹ tests 80` and `ℹ pass 80` at the end. The tests work on macOS, Windows, and Linux. They start the real `server.js` locally, so no phone, simulator, Xcode, or Render account is needed. On Windows, run the commands in PowerShell, Git Bash, or Command Prompt.
+You should see `ℹ tests 104` and `ℹ pass 104` at the end. The tests work on macOS, Windows, and Linux. They start the real `server.js` locally, so no phone, simulator, Xcode, or Render account is needed. On Windows, run the commands in PowerShell, Git Bash, or Command Prompt.
 
 > **Windows PowerShell:** if you see *"npm.ps1 cannot be loaded because running scripts is disabled on this system"*, type `npm.cmd` instead of `npm` (for example `npm.cmd test` or `npm.cmd run test:washer`), or allow local scripts once with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
@@ -329,7 +329,10 @@ The live server is at **https://dormwash-nv6w.onrender.com**.
 | `GET` | `/washer` | The Washer page |
 | `GET` | `/hall` | The Laundry Room page: every washer and dryer and whether it's free, running or done |
 | `GET` | `/machines` | The current cycle as JSON |
-| `GET` | `/machines/all` | Every machine as JSON: `id`, `name`, `type`, `status`, and `remainingSeconds` / `totalSeconds` while running |
+| `GET` | `/machines/all` | Every machine as JSON: `id`, `name`, `type`, `status` (`free`, `running` or `done`), and `remainingSeconds` / `totalSeconds` while running |
+| `POST` | `/machines/:id/start` | **Start** button: a free machine starts its cycle (washer 30 min, dryer 45 min). `409` with a message if it's running or done |
+| `POST` | `/machines/:id/picked-up` | **Picked Up** button: a done machine becomes free. `409` if it's free or still running |
+| `POST` | `/machines/:id/cancel` | **Cancel** button: a running machine stops and becomes free. `409` if it isn't running |
 | `GET` | `/reports` | The Reports page |
 | `GET` | `/status` | A health check: `{"message": "DormWash server is running"}` |
 | `GET` | `/api/reports` | Every maintenance report as JSON, each with a `status` |
@@ -348,17 +351,17 @@ Only staff can change a report's status. The password is **not** in the code: th
 
 If `ADMIN_PASSWORD` isn't set, students can still send and see reports, but nobody can change a status. After 5 wrong passwords from one address, sign-in is locked for 15 minutes.
 
-### Where reports are saved
+### Where reports and machine states are saved
 
-Reports are saved to `data/reports.json` (Git ignores this folder), or to the path in a `REPORTS_FILE` setting. They survive a restart of the server on the same computer.
+Reports are saved to `data/reports.json` and machine states (which machines are running or done) to `data/machines.json`. Git ignores this folder. Set `REPORTS_FILE` or `MACHINES_FILE` to save them somewhere else. They survive a restart of the server on the same computer.
 
-> ⚠️ **Render's free tier doesn't keep files.** Saved reports are wiped whenever Render redeploys, restarts, or wakes the server from sleep. To keep them on Render, add a [persistent disk](https://render.com/docs/disks) (paid plans) and set `REPORTS_FILE` to a path on it, such as `/var/data/reports.json`, or move reports to a database.
+> ⚠️ **Render's free tier doesn't keep files.** Saved reports and machine states are wiped whenever Render redeploys, restarts, or wakes the server from sleep (every machine goes back to free). To keep them on Render, add a [persistent disk](https://render.com/docs/disks) (paid plans) and set `REPORTS_FILE` and `MACHINES_FILE` to paths on it, such as `/var/data/reports.json` and `/var/data/machines.json`, or move them to a database.
 
 **Example: `GET /machines`**
 
 ```json
 {
-  "machineName": "Dryer 3B",
+  "machineName": "Dryer 3",
   "stage": "Drying",
   "remainingSeconds": 1590,
   "totalSeconds": 2700

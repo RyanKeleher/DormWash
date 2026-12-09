@@ -12,34 +12,54 @@ const SERVER = path.join(__dirname, "..", "..", "server.js");
 // The staff password the test servers use.
 const STAFF_PASSWORD = "test-staff-password";
 
-// Starts server.js on `port` and waits up to 10 seconds for it to answer.
-// Reports are saved to a new temporary file (removed by stop()).
+// Starts server.js on `port` and waits up to 10 seconds for it to say it's ready.
+// Reports and machine states are saved to new temporary files (removed by stop()),
+// so every test server starts with no reports and every machine free.
 // Pass `env` to change settings, e.g. { ADMIN_PASSWORD: "" } for no staff password.
-// Returns { base, reportsFile, stop }.
-async function startServer(port, env = {}) {
+// Returns { base, reportsFile, machinesFile, stop }.
+//
+// Every test file runs at the same time, so each server needs its own port.
+// Ports in use: 4101 reports, 4102 washer, 4103 dryer, 4104 machines,
+// 4105 status, 4106-4108 reports (extra servers). Pick a new one for a new test.
+// It waits for this server's own "Server running" message (not just any answer
+// on the port), so a port mix-up fails with a clear error instead of at random.
+function startServer(port, env = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dormwash-test-"));
   const reportsFile = path.join(dir, "reports.json");
+  const machinesFile = path.join(dir, "machines.json");
   const server = spawn(process.execPath, [SERVER], {
-    env: { ...process.env, PORT: String(port), REPORTS_FILE: reportsFile, ADMIN_PASSWORD: STAFF_PASSWORD, ...env },
-    stdio: ["ignore", "ignore", "inherit"],
+    env: {
+      ...process.env, PORT: String(port), REPORTS_FILE: reportsFile, MACHINES_FILE: machinesFile,
+      ADMIN_PASSWORD: STAFF_PASSWORD, ...env,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
   });
   const base = `http://127.0.0.1:${port}`;
+  const cleanUp = () => fs.rmSync(dir, { recursive: true, force: true });
 
-  for (let i = 0; i < 50; i++) {
-    try {
-      await fetch(`${base}/status`);
-      const stop = () => new Promise((resolve) => {
-        server.once("exit", () => { fs.rmSync(dir, { recursive: true, force: true }); resolve(); });
-        server.kill();
-      });
-      return { base, reportsFile, stop };
-    } catch {
-      await new Promise((r) => setTimeout(r, 200));
-    }
-  }
-  server.kill();
-  fs.rmSync(dir, { recursive: true, force: true });
-  throw new Error("server.js did not start");
+  let exited = false;
+  const exitPromise = new Promise((resolve) => server.once("exit", () => { exited = true; cleanUp(); resolve(); }));
+  const stop = () => { if (!exited) server.kill(); return exitPromise; };
+
+  return new Promise((resolve, reject) => {
+    let output = "";
+    let errors = "";
+    const timer = setTimeout(() => { server.kill(); reject(new Error(`server.js on port ${port} did not start in 10 seconds`)); }, 10000);
+
+    server.stdout.on("data", (chunk) => {
+      output += chunk;
+      if (output.includes("Server running on port")) {
+        clearTimeout(timer);
+        resolve({ base, reportsFile, machinesFile, stop });
+      }
+    });
+    server.stderr.on("data", (chunk) => { errors += chunk; process.stderr.write(chunk); });
+    server.once("exit", (code) => {
+      clearTimeout(timer);
+      const hint = errors.includes("EADDRINUSE") ? ` Port ${port} is already in use: give this test its own port.` : "";
+      reject(new Error(`server.js on port ${port} stopped (exit code ${code}).${hint}`));
+    });
+  });
 }
 
 async function getPage(base, route) {

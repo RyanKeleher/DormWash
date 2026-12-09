@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DormWash · Dryer 3B</title>
+  <title>DormWash · Dryer 1</title>
   <!-- Dryer version of washer.html: same screen and Report a Problem form, with the
        timer synced to the shared dryer cycle from /machines -->
   <style>
@@ -67,6 +67,34 @@
     .btn-red { background: var(--red); }
     .btn:active { opacity: .8; }
 
+    /* ----- Start / Picked Up / Cancel ----- */
+    .controls { width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 12px; }
+    .big-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .btn-big { border: 0; border-radius: 16px; padding: 22px 10px; color: #fff; cursor: pointer;
+      font: 700 20px/1.1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .btn-big.start { background: var(--green); }
+    .btn-big.picked { background: var(--blue); }
+    .btn-small { align-self: center; background: none; border: 1.5px solid var(--red); color: var(--red);
+      border-radius: 999px; padding: 8px 26px; cursor: pointer;
+      font: 600 15px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .btn-big:disabled, .btn-small:disabled { opacity: .35; cursor: not-allowed; }
+    .btn-big:not(:disabled):active, .btn-small:not(:disabled):active { opacity: .8; }
+    .action-msg { text-align: center; font-size: 14px; min-height: 18px; color: var(--muted); }
+    .action-msg.ok { color: var(--green); } .action-msg.err { color: var(--red); }
+    /* The water only spins while a cycle is running */
+    [data-running="false"] .water { animation-play-state: paused; opacity: .35; }
+
+    /* ----- "Are you sure?" box for Cancel ----- */
+    .backdrop.confirm-backdrop { align-items: center; padding: 16px; }
+    .confirm { background: var(--card); border-radius: 16px; padding: 22px 20px 20px; width: 100%; max-width: 320px; text-align: center; }
+    .confirm h3 { margin: 0 0 8px; font-size: 18px; }
+    .confirm p { margin: 0 0 18px; color: var(--muted); font-size: 14px; line-height: 1.4; }
+    .confirm-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .confirm-buttons button { border: 0; border-radius: 10px; padding: 12px 8px; cursor: pointer;
+      font: 600 15px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    #confirmNo { background: var(--machine); color: var(--text); }
+    #confirmYes { background: var(--red); color: #fff; }
+
     /* ----- Report a Problem sheet ----- */
     .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; align-items: flex-end; justify-content: center; }
     .backdrop.open { display: flex; }
@@ -90,8 +118,8 @@
   </style>
 </head>
 <body>
-  <h1 id="machineTitle">Dryer 3B Status</h1>
-  <div class="picker"><label for="machine">Choose a machine</label><select id="machine" aria-label="Choose a washer or dryer"><option>Loading machines…</option></select><div class="state" id="state" role="status"></div></div>
+  <h1 id="machineTitle">Dryer 1 Status</h1>
+  <div class="picker"><label for="machine">Your dryer</label><select id="machine" aria-label="Choose your dryer"><option>Loading machines…</option></select><div class="state" id="state" role="status"></div></div>
 
   <div class="dryer" id="dryer">
     <div class="door"></div>
@@ -102,9 +130,18 @@
               stroke-linecap="round" stroke-dasharray="301.6 502.7"/>
     </svg>
     <div class="readout">
-      <div class="time" id="time">45:00</div>
+      <div class="time" id="time">--:--</div>
       <div class="ai-tag">AI Adjusted ✨</div>
     </div>
+  </div>
+
+  <div class="controls">
+    <div class="big-buttons">
+      <button type="button" class="btn-big start" id="startBtn" disabled>▶ Start</button>
+      <button type="button" class="btn-big picked" id="pickedBtn" disabled>✓ Picked Up</button>
+    </div>
+    <button type="button" class="btn-small" id="cancelBtn" disabled>Cancel</button>
+    <div class="action-msg" id="actionMsg" role="status"></div>
   </div>
 
   <div class="panel">
@@ -117,6 +154,17 @@
 
   <button class="btn btn-red" id="openReport">⚠︎ Report a Problem</button>
 
+  <div class="backdrop confirm-backdrop" id="confirmBackdrop">
+    <div class="confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+      <h3 id="confirmTitle">Cancel this cycle?</h3>
+      <p id="confirmText">This stops the machine for everyone.</p>
+      <div class="confirm-buttons">
+        <button type="button" id="confirmNo">Keep running</button>
+        <button type="button" id="confirmYes">Yes, cancel</button>
+      </div>
+    </div>
+  </div>
+
   <div class="backdrop" id="backdrop">
     <form class="sheet" id="reportForm" novalidate>
       <div class="grabber"></div>
@@ -126,7 +174,7 @@
       </div>
 
       <div class="section-label">Machine</div>
-      <div class="group"><span id="machineType">Dryer</span> <span id="machineId">3B</span></div>
+      <div class="group"><span id="machineType">Dryer</span> <span id="machineId">D1</span></div>
 
       <div class="section-label">What's wrong?</div>
       <div class="group">
@@ -150,15 +198,28 @@
   </div>
 
   <script>
-    // Shared machine picker: same /machines/all data used by /hall.
+    // Your dryer: the dropdown lists only dryers (same /machines/all data used by /hall).
+    // The one you pick is remembered in this browser, so this tab opens on your
+    // dryer next time. A link from the Hall page (/#D1) shows that one instead.
     const MAX_DETAILS = 500;
-    const TYPE = "dryer", DEFAULT_ID = "3B";
+    const TYPE = "dryer", DEFAULT_ID = "D1", SAVE_KEY = "dw-my-dryer";
     const ai = document.getElementById("ai");
     const picker = document.getElementById("machine");
     const state = document.getElementById("state");
     const LABELS = { free: "Free", running: "Running", done: "Done" };
-    let machines = [], current = null, syncedAt = Date.now(), loading = false;
-    let wantedId = decodeURIComponent(location.hash.slice(1)) || DEFAULT_ID;
+    let machines = [], current = null, syncedAt = Date.now(), syncing = null, acting = false;
+    let wantedId = startingId();
+
+    // Which machine to show: the one in the link, else the one you picked last time, else the first one.
+    function startingId() {
+      return decodeURIComponent(location.hash.slice(1)) || savedId() || DEFAULT_ID;
+    }
+    function savedId() {
+      try { return localStorage.getItem(SAVE_KEY) || ""; } catch { return ""; }
+    }
+    function saveId(id) {
+      try { localStorage.setItem(SAVE_KEY, id); } catch { /* private browsing: just don't remember */ }
+    }
 
     function timeString(seconds) {
       const t = Math.max(0, Math.floor(seconds));
@@ -176,21 +237,18 @@
       document.getElementById("dryer").classList.toggle("ai-on", ai.checked && status === "running");
       state.textContent = status === "free" ? "Available now" : status === "running" ? "Cycle in progress" : status === "done" ? "Waiting for pickup" : "Machine unavailable";
       state.className = "state " + (status || "");
+      document.getElementById(TYPE).dataset.running = status === "running";
+      updateButtons();
       if (status === "running" && left === 0) sync();
     }
     function buildPicker() {
       const previous = picker.value;
       picker.replaceChildren();
-      for (const [type, label] of [["washer", "Washers"], ["dryer", "Dryers"]]) {
-        const group = document.createElement("optgroup");
-        group.label = label;
-        for (const m of machines.filter(m => m.type === type)) {
-          const option = document.createElement("option");
-          option.value = m.id;
-          option.textContent = m.name + " · " + (LABELS[m.status] || "Unknown");
-          group.appendChild(option);
-        }
-        picker.appendChild(group);
+      for (const m of machinesOfType(machines, TYPE)) {
+        const option = document.createElement("option");
+        option.value = m.id;
+        option.textContent = m.name + " · " + (LABELS[m.status] || "Unknown");
+        picker.appendChild(option);
       }
       if (!picker.options.length) {
         const option = document.createElement("option");
@@ -199,14 +257,19 @@
       }
       if (previous && [...picker.options].some(o => o.value === previous)) picker.value = previous;
     }
+    // Only this tab's kind of machine, in order (Washer 1, Washer 2, ...)
+    function machinesOfType(list, type) {
+      return list.filter(m => m.type === type);
+    }
+    // The machine to show for `id`. Falls back to the first one if `id` isn't one of this tab's machines.
+    function pickMachine(list, id) {
+      const mine = machinesOfType(list, TYPE);
+      return mine.find(m => m.id === id) || mine.find(m => m.id === DEFAULT_ID) || mine[0] || null;
+    }
     function selectMachine(id) {
-      const machine = machines.find(m => m.id === id);
-      if (machine && machine.type !== TYPE) {
-        location.href = (machine.type === "washer" ? "/washer" : "/") + "#" + encodeURIComponent(machine.id);
-        return;
-      }
-      current = machine && machine.type === TYPE ? machine :
-        machines.find(m => m.id === DEFAULT_ID && m.type === TYPE) || machines.find(m => m.type === TYPE) || null;
+      const previousId = current && current.id;
+      current = pickMachine(machines, id);
+      if (current && current.id !== previousId) showMessage("");
       if (!current) { render(); return; }
       wantedId = current.id;
       picker.value = current.id;
@@ -218,9 +281,12 @@
         history.replaceState(null, "", "#" + encodeURIComponent(current.id));
       render();
     }
-    async function sync() {
-      if (loading) return;
-      loading = true;
+    // Loads every machine from the server. If a load is already going, waits for that one.
+    function sync() {
+      if (!syncing) syncing = load().finally(() => { syncing = null; });
+      return syncing;
+    }
+    async function load() {
       try {
         const response = await fetch("/machines/all", { cache: "no-store" });
         if (!response.ok) throw new Error("Machine API returned " + response.status);
@@ -239,10 +305,81 @@
           picker.appendChild(option);
         }
         console.error("Machine sync failed:", error);
-      } finally { loading = false; }
+      }
     }
-    picker.addEventListener("change", () => selectMachine(picker.value));
-    window.addEventListener("hashchange", () => { wantedId = decodeURIComponent(location.hash.slice(1)) || DEFAULT_ID; selectMachine(wantedId); });
+    picker.addEventListener("change", () => { saveId(picker.value); selectMachine(picker.value); });
+
+    // ----- Start / Picked Up / Cancel -----
+    // Start:     free    -> running (for everyone; the Hall page shows it too)
+    // Picked Up: done    -> free
+    // Cancel:    running -> free (asks "Are you sure?" first)
+    const startBtn = document.getElementById("startBtn");
+    const pickedBtn = document.getElementById("pickedBtn");
+    const cancelBtn = document.getElementById("cancelBtn");
+    const actionMsg = document.getElementById("actionMsg");
+    const confirmBackdrop = document.getElementById("confirmBackdrop");
+
+    // Which buttons can be used when the machine is free, running or done.
+    function buttonsFor(status) {
+      return { start: status === "free", pickedUp: status === "done", cancel: status === "running" };
+    }
+    function updateButtons() {
+      const can = buttonsFor(current && current.status);
+      startBtn.disabled = acting || !can.start;
+      pickedBtn.disabled = acting || !can.pickedUp;
+      cancelBtn.disabled = acting || !can.cancel;
+    }
+    function showMessage(text, kind) {
+      actionMsg.textContent = text;
+      actionMsg.className = "action-msg" + (kind ? " " + kind : "");
+    }
+    // What to say after each button works.
+    function doneMessage(action, machine) {
+      if (action === "start") return machine.name + " started. " + timeString(machine.totalSeconds || 0) + " to go.";
+      if (action === "picked-up") return machine.name + " is free again. Thanks!";
+      return machine.name + "'s cycle was cancelled.";
+    }
+    async function machineAction(action) {
+      if (!current || acting) return;
+      acting = true;
+      updateButtons();
+      showMessage("Working…");
+      try {
+        const response = await fetch("/machines/" + encodeURIComponent(current.id) + "/" + action, { method: "POST" });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          // e.g. someone else started it a moment ago
+          showMessage(data.error || "Couldn't do that. Try again.", "err");
+        } else {
+          showMessage(doneMessage(action, data), "ok");
+        }
+        if (syncing) await syncing;   // a load that started before the tap has old data
+        await sync();
+      } catch (error) {
+        showMessage("Can't reach the server. Try again.", "err");
+      } finally {
+        acting = false;
+        render();
+      }
+    }
+    function openConfirm() {
+      if (!current) return;
+      document.getElementById("confirmTitle").textContent = "Cancel " + current.name + "?";
+      document.getElementById("confirmText").textContent =
+        "This stops the cycle for everyone. Only cancel if it's your laundry or it was started by mistake.";
+      confirmBackdrop.classList.add("open");
+      document.getElementById("confirmNo").focus();
+    }
+    function closeConfirm() { confirmBackdrop.classList.remove("open"); }
+
+    startBtn.addEventListener("click", () => machineAction("start"));
+    pickedBtn.addEventListener("click", () => machineAction("picked-up"));
+    cancelBtn.addEventListener("click", openConfirm);
+    document.getElementById("confirmNo").addEventListener("click", closeConfirm);
+    document.getElementById("confirmYes").addEventListener("click", () => { closeConfirm(); machineAction("cancel"); });
+    confirmBackdrop.addEventListener("click", e => { if (e.target === confirmBackdrop) closeConfirm(); });
+    document.addEventListener("keydown", e => { if (e.key === "Escape") closeConfirm(); });
+    window.addEventListener("hashchange", () => { wantedId = startingId(); selectMachine(wantedId); });
     ai.addEventListener("change", render);
     setInterval(render, 1000);
     setInterval(sync, 30000);

@@ -113,11 +113,11 @@ test("students can't choose a report's status", async () => {
 
 test("reports from both machine types show up in the list", async () => {
   await postReport(server.base, { machineID: "W4", issue: "Leaking", details: "" });
-  await postReport(server.base, { machineID: "3B", issue: "Not heating", details: "" });
+  await postReport(server.base, { machineID: "D3", issue: "Not heating", details: "" });
 
   const reports = await (await fetch(`${server.base}/api/reports`)).json();
   assert.ok(reports.some((r) => r.machineID === "W4" && r.issue === "Leaking"));
-  assert.ok(reports.some((r) => r.machineID === "3B" && r.issue === "Not heating"));
+  assert.ok(reports.some((r) => r.machineID === "D3" && r.issue === "Not heating"));
 });
 
 test("the old POST /reports address still works", async () => {
