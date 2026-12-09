@@ -18,10 +18,12 @@ on:
   pull_request:
   workflow_dispatch:
 
-# If you push again before a run finishes, cancel the old run.
+# On a pull request, pushing again cancels the old run (only the newest commit matters).
+# On main, a run that has started always finishes, so the badge and Deploy reflect a
+# complete run. If several pushes land while one is running, only the newest waits.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   ios:

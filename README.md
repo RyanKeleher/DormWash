@@ -393,7 +393,7 @@ Every push and pull request runs the [CI/CD workflow](.github/workflows/ci-cd.ym
 
 Render also redeploys `server.js` automatically whenever `main` changes.
 
-The **CI/CD badge** at the top shows the latest finished run on `main`. If you push again while a run is still going, the older run is cancelled (`cancel-in-progress`) and shows as cancelled in the Actions tab; that's expected. A cancelled iOS job with no steps usually means no Mac runner was free; use **Re-run failed jobs**.
+The **CI/CD badge** at the top shows the latest finished run on `main`. On `main`, a run that has started always finishes: a push made while it's running waits its turn (if several pile up, only the newest runs). On a pull request, pushing again cancels the older run, which then shows as cancelled; that's expected. A cancelled iOS job with no steps usually means no Mac runner was free; use **Re-run failed jobs**.
 
 > When you add a new `.swift` file to `appComponents/`, add its name to `sources` in `Package.swift` so CI builds it.
 
