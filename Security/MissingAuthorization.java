@@ -15,10 +15,10 @@ import java.util.Map;
  * a specific reservation or machine.
  *
  * Compile & run:
- *   javac DormWashAuthorizationDemo.java
- *   java DormWashAuthorizationDemo
+ *   javac MissingAuthorization.java
+ *   java MissingAuthorization
  */
-public class DormWashAuthorizationDemo {
+public class MissingAuthorization {
 
     // ---------- Domain model ----------
     enum Role { STUDENT, RA }   // RA = Resident Assistant (building admin)

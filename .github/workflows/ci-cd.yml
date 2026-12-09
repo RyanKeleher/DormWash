@@ -4,6 +4,7 @@
 #   - ios:    builds the SwiftUI code and runs the unit tests on an iPhone simulator
 #   - server: installs the Node server and runs its smoke test
 #   - web:    tests the Reports, Washer, Dryer and Hall pages served by server.js
+#   - security: compiles and runs every Java demo in Security/
 #
 # CD (only after both pass on main):
 #   - deploy: packages the server as a downloadable build, and redeploys it
@@ -95,6 +96,30 @@ jobs:
 
       - name: Run page tests
         run: npm test
+
+  security:
+    name: Security demos
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # Each file's public class must match its file name, e.g. OutOfBoundsRead.java -> OutOfBoundsRead
+      - name: Compile and run every demo
+        run: |
+          mkdir -p build
+          javac -d build Security/*.java
+          for file in Security/*.java; do
+            class=$(basename "$file" .java)
+            echo "::group::$class"
+            java -cp build "$class"
+            echo "::endgroup::"
+          done
 
   deploy:
     name: Deploy
