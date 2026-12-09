@@ -30,6 +30,7 @@ A laundry app for residence halls that lets students reserve a specific washer o
 - [Getting Started](#-getting-started)
 - [Server API](#-server-api)
 - [CI/CD](#-cicd)
+- [Security Demos](#-security-demos)
 - [Contributing](#-contributing)
 - [Roadmap](#-roadmap)
 - [License](#-license)
@@ -82,24 +83,24 @@ Three questions drove our research:
 
 ### Available now
 
-| | Feature | Where |
-|---|---|---|
-|  | **Live cycle status**: the status screen loads the current cycle from the server and counts it down, with pull-to-refresh and a live/offline indicator | `appComponents/DormWashStatusView.swift` |
-|  | **Washer screen**: animated drum with the cycle time and a *Smart Cycle Prediction* toggle (a mock-up that adds 5 minutes) | `appComponents/WasherTimerView.swift` |
-|  | **Report a Problem**: pick an issue (won't start, leaking, won't drain, door stuck, other), add details, and the form checks the input before sending | `appComponents/WasherTimerView.swift` |
-|  | **Live web board**: a countdown page anyone can open in a browser at [dormwash-nv6w.onrender.com](https://dormwash-nv6w.onrender.com) | `server.js` |
-|  | **Reports tab**: every maintenance report and its status. Students see the list; staff sign in with a password to mark a report *Maintenance Needed*, *Being Worked On* or *Fixed* | `appComponents/reports.html` |
-|  | **Automated checks**: every push builds the iOS code, runs its unit tests, and smoke-tests the server | `.github/workflows/ci-cd.yml` |
+| Feature | Where |
+|---|---|
+| **Live cycle status (iOS)**: the status screen loads the current cycle from the live server and counts it down, with pull-to-refresh and a live/offline indicator | `appComponents/DormWashStatusView.swift` |
+| **Washer screen (iOS)**: animated drum with the cycle time and a *Smart Cycle Prediction* toggle (a mock-up that adds 5 minutes) | `appComponents/WasherTimerView.swift` |
+| **Report a Problem (iOS)**: pick an issue (won't start, leaking, won't drain, door stuck, other), add details, and the form checks the input before sending | `appComponents/WasherTimerView.swift` |
+| **Dryer and Washer web pages**: a live countdown for the machine you pick from a dropdown, plus a Report a Problem form that sends to the server | `appComponents/dryer.html`, `appComponents/washer.html` |
+| **Laundry Room (Hall) page**: every washer and dryer in the hall and whether it's free, running or done, with live countdowns | `appComponents/hall.html` |
+| **Reports tab**: every maintenance report and its status. Students see the list; staff sign in with a password to mark a report *Maintenance Needed*, *Being Worked On* or *Fixed* | `appComponents/reports.html` |
+| **Automated checks**: every push and pull request builds the iOS code, runs its unit tests, tests every web page and smoke-tests the server | `.github/workflows/ci-cd.yml` |
 
 ### Planned
 
--  Book a specific washer or dryer for a set time slot
--  Live view of which machines in a hall are free, running, or done
--  Reminders before pickup so machines get cleared promptly
--  Cycle completion tracking to discourage machine-hogging
--  Usage data to help facilities staff spot broken or overused machines
+- Book a specific washer or dryer for a set time slot
+- Reminders before pickup so machines get cleared promptly
+- Cycle completion tracking to discourage machine-hogging
+- Usage data to help facilities staff spot broken or overused machines
 
-> **Note:** The current timer is a demo. The server runs a repeating 45-minute cycle for one sample machine (*Dryer 3B*), and maintenance reports are not yet sent anywhere real. The feature set will keep evolving as the project moves from product vision into design and development.
+> **Note:** The machines are a demo. The server simulates seven machines (washers W1–W4, dryers D1, D2 and 3B) on a repeating schedule; Dryer 3B is always running a 45-minute cycle. Reports from the web pages are saved on the server, but the iOS Report a Problem form doesn't send to the server yet. The feature set will keep evolving as the project moves from product vision into design and development.
 
 ---
 
@@ -107,14 +108,16 @@ Three questions drove our research:
 
 ```mermaid
 flowchart LR
-    A["📱 iOS app<br/>(SwiftUI)"] <-- "/machines" --> S[" DormWash server<br/>server.js on Render"]
-    B[" Web browser"] <-- "live board" --> S
-    G[" GitHub<br/>main branch"] -- "auto-deploy" --> S
+    A["📱 iOS app<br/>(SwiftUI)"] <-- "/machines" --> S["🖥️ DormWash server<br/>server.js on Render"]
+    B["🌐 Web browser<br/>Dryer · Washer · Hall · Reports"] <-- "pages, /machines/all, /api/reports" --> S
+    S -- "saves reports" --> D[("data/reports.json")]
+    G["🐙 GitHub<br/>main branch"] -- "auto-deploy" --> S
 ```
 
-1. The **iOS app** and the **web board** both ask the server for the current cycle.
+1. The **iOS app** and the **web pages** ask the server for the machines and their cycles.
 2. The **server** works out the time left from the clock, so every viewer sees the same countdown.
-3. Every merge to `main` **redeploys the server on Render automatically**.
+3. Reports sent from the web pages are **saved to a file** on the server; staff update their status from the Reports tab.
+4. Every merge to `main` **redeploys the server on Render automatically**.
 
 ---
 
@@ -132,12 +135,21 @@ DormWash/
 ├── Package.swift                    # Lets Xcode and CI build the Swift code as a package
 ├── Tests/
 │   ├── DormWashTests/               # Swift unit tests for validation, timers, and view models
-│   └── web/                         # Tests for the web pages: reports, washer, dryer, machines (hall), status
+│   └── web/                         # Node tests for server.js and the web pages
+│       ├── helpers.js               # Shared setup: starts a copy of server.js on a given port
+│       ├── reports.test.js          # Reports tab, /api/reports, staff sign-in
+│       ├── washer.test.js           # Washer page
+│       ├── dryer.test.js            # Dryer page and /machines
+│       ├── machines.test.js         # Hall page, machines.js and /machines/all
+│       ├── status.test.js           # /status health check
+│       └── validateMachineId.test.js
+├── Security/                        # CWE examples written for the DormWash domain (see Security Demos)
 ├── server.js                        # The live server on Render (web pages + /machines + /api/reports + /status)
 ├── machines.js                      # The demo machines and their free / running / done status
 ├── reports.js                       # Maintenance reports: checks them, saves them to data/reports.json
 ├── package.json                     # Start and test scripts for server.js
-├── server/                          # Express API for maintenance reports (tested in CI)
+├── .nvmrc                           # Node version (22) for `nvm use`
+├── server/                          # Older Express API for maintenance reports (not deployed; smoke-tested in CI)
 │   ├── index.js
 │   ├── smoke-test.js
 │   └── package.json
@@ -177,7 +189,7 @@ If Git says the `DormWash` folder already exists, see [Troubleshooting](#trouble
 npm start
 ```
 
-Then open [http://localhost:3000](http://localhost:3000) to see the live board.
+Then open [http://localhost:3000](http://localhost:3000) for the Dryer page, or `/washer`, `/hall` and `/reports` for the other tabs. To be able to change report statuses locally, start it with a staff password (see [Staff password](#staff-password)).
 
 To run the maintenance-report API and its tests:
 
@@ -219,7 +231,18 @@ There is nothing to `npm install`. The page tests use Node's built-in test runne
 npm test
 ```
 
-Expected: 78 passing tests across the five files in `Tests/web/`. Each file starts its own copy of `server.js` on a spare port, so you don't need `npm start` running first, and no internet connection is needed.
+Expected: 80 passing tests across the six files in `Tests/web/`. Each file starts its own copy of `server.js` on its own port (4101–4108), so you don't need `npm start` running first, and no internet connection is needed.
+
+| File | Script | Tests |
+|---|---|---|
+| `reports.test.js` | `npm run test:reports` | 23 |
+| `machines.test.js` (Hall) | `npm run test:hall` | 24 |
+| `dryer.test.js` | `npm run test:dryer` | 16 |
+| `washer.test.js` | `npm run test:washer` | 14 |
+| `validateMachineId.test.js` | | 2 |
+| `status.test.js` | | 1 |
+
+> **Adding a test that starts a server?** Pick a port no other test file uses. `npm test` runs the files at the same time, so two files on the same port make one of them fail at random with `EADDRINUSE` / `fetch failed`.
 
 3. Run only the Reports page tests.
 
@@ -245,6 +268,14 @@ npm run test:dryer
 
 Expected: 16 passing tests. These check `/` (`appComponents/dryer.html`) and `/machines`: the shared dryer cycle, the countdown and its restart at 45:00, and that the server accepts every dryer issue in the dropdown.
 
+6. Run only the Hall page tests.
+
+```
+npm run test:hall
+```
+
+Expected: 24 passing tests. These check `/hall` (`appComponents/hall.html`), `machines.js` and `/machines/all`: every machine is valid at every minute of the schedule, at least one machine is always free, countdowns tick one second per second, and machine names are escaped before they're shown.
+
 You can also run any one file with Node directly, for example `node --test Tests/web/washer.test.js`. `Tests/web/helpers.js` holds the setup the test files share and isn't a test file itself.
 
 ### Running the Tests on Another Computer
@@ -257,7 +288,7 @@ cd DormWash
 npm test
 ```
 
-You should see `ℹ tests 78` and `ℹ pass 78` at the end. The tests work on macOS, Windows, and Linux. They start the real `server.js` locally, so no phone, simulator, Xcode, or Render account is needed. On Windows, run the commands in PowerShell, Git Bash, or Command Prompt.
+You should see `ℹ tests 80` and `ℹ pass 80` at the end. The tests work on macOS, Windows, and Linux. They start the real `server.js` locally, so no phone, simulator, Xcode, or Render account is needed. On Windows, run the commands in PowerShell, Git Bash, or Command Prompt.
 
 > **Windows PowerShell:** if you see *"npm.ps1 cannot be loaded because running scripts is disabled on this system"*, type `npm.cmd` instead of `npm` (for example `npm.cmd test` or `npm.cmd run test:washer`), or allow local scripts once with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
@@ -294,7 +325,8 @@ The live server is at **https://dormwash-nv6w.onrender.com**.
 
 | Method | Endpoint | Returns |
 |---|---|---|
-| `GET` | `/` | The live board web page |
+| `GET` | `/` | The Dryer page (unknown pages also show it) |
+| `GET` | `/washer` | The Washer page |
 | `GET` | `/hall` | The Laundry Room page: every washer and dryer and whether it's free, running or done |
 | `GET` | `/machines` | The current cycle as JSON |
 | `GET` | `/machines/all` | Every machine as JSON: `id`, `name`, `type`, `status`, and `remainingSeconds` / `totalSeconds` while running |
@@ -357,7 +389,24 @@ Every push and pull request runs the [CI/CD workflow](.github/workflows/ci-cd.ym
 
 Render also redeploys `server.js` automatically whenever `main` changes.
 
+The **CI/CD badge** at the top shows the latest finished run on `main`. If you push again while a run is still going, the older run is cancelled (`cancel-in-progress`) and shows as cancelled in the Actions tab; that's expected. A cancelled iOS job with no steps usually means no Mac runner was free; use **Re-run failed jobs**.
+
 > When you add a new `.swift` file to `appComponents/`, add its name to `sources` in `Package.swift` so CI builds it.
+
+---
+
+##  Security Demos
+
+The `Security/` folder holds stand-alone examples of common weaknesses ([CWE](https://cwe.mitre.org/)) set in DormWash, each showing the vulnerable version and the fix. They aren't part of the app or the CI build.
+
+| File | Weakness | Example |
+|---|---|---|
+| `MissingAuthentication.java` | CWE-306: Missing Authentication for Critical Function | Starting or stopping machines and cancelling reservations without a verified session |
+| `MissingAuthorization.java` | CWE-862: Missing Authorization | A logged-in student acting on someone else's reservation; only RAs may override |
+| `OutOfBoundsRead.java` | CWE-125: Out-of-bounds Read | Unchecked dryer numbers and hour slots from the client |
+| `ValidateMachineId.js` | Input validation | Express middleware that only accepts positive whole-number machine IDs (tested in `Tests/web/validateMachineId.test.js`) |
+
+Run a Java demo with `javac <File>.java && java <ClassName>` (note `MissingAuthorization.java` declares the class `DormWashAuthorizationDemo`, so rename the file or the class before compiling).
 
 ---
 
@@ -400,9 +449,10 @@ git push -u origin my-feature
 - [x] CI/CD with GitHub Actions
 - [ ] **Validate the research questions**: short resident survey on peak-hour frustration and current coordination habits
 - [ ] **Booking flow**: wireframe the reserve-a-slot and cycle-reminder experience for one laundry room
-- [ ] **Machine map**: a live view of a hall's washers and dryers
-- [ ] Store machines, reservations, and reports in a real database
+- [x] **Machine map**: a live view of a hall's washers and dryers (Hall page)
+- [x] Machine picker on the Washer and Dryer pages
 - [x] Reports tab with staff status updates (web)
+- [ ] Store machines, reservations, and reports in a real database
 - [ ] Send the iOS Report a Problem form to the server
 - [ ] Pickup reminders with push notifications
 
@@ -424,6 +474,6 @@ Distributed under the **MIT License**. See [`LICENSE`](LICENSE) for details.
 
 <div align="center">
 
-Made with by the DormWash team · [View contributors](https://github.com/RyanKeleher/DormWash/graphs/contributors)
+Made with 🧺 by the DormWash team · [View contributors](https://github.com/RyanKeleher/DormWash/graphs/contributors)
 
 </div>
