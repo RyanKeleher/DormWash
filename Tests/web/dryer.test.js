@@ -32,9 +32,24 @@ test("unknown pages fall back to the dryer page", async () => {
   assert.match(html, /Dryer 3B Status/);
 });
 
-test("dryer page has the Dryer / Washer / All tabs", () => {
+test("dryer page has the Dryer / Washer / Hall / Reports tabs", () => {
   assert.match(html, /<nav class="dw-nav">/);
-  assert.match(html, /href="\/all"/);
+  assert.match(html, /href="\/hall"/);
+  assert.match(html, /href="\/reports"/);
+  assert.doesNotMatch(html, /href="\/all"/);
+});
+
+test("dryer page is in the file once and works on its own", () => {
+  // A page copied into its file more than once runs its script more than once,
+  // which sends every report several times.
+  assert.equal(html.match(/<!doctype html>/gi).length, 1);
+  assert.equal(html.match(/getElementById\("reportForm"\)\.addEventListener/g).length, 1);
+  // Nothing left over from the old All tab, which showed this page inside another page
+  assert.doesNotMatch(html, /window\.top !== window\.self/);
+});
+
+test("dryer page sends reports to /api/reports", () => {
+  assert.match(html, /fetch\("\/api\/reports", \{/);
 });
 
 test("dryer reports are for machine 3B", () => {
@@ -117,7 +132,7 @@ test("a dryer report is saved and listed", async () => {
 
   assert.equal(report.machineID, "3B");
 
-  const reports = await (await fetch(`${server.base}/reports`)).json();
+  const reports = await (await fetch(`${server.base}/api/reports`)).json();
   assert.ok(reports.some((r) => r.id === report.id));
 });
 

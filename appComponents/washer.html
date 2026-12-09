@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DormWash? · Washer #1</title>
+  <title>DormWash · Washer W4</title>
   <!-- Web version of WasherTimerView.swift (washer screen + Report a Problem form) -->
   <style>
     :root {
@@ -156,7 +156,6 @@
     const ai = document.getElementById("ai");
     const picker = document.getElementById("machine");
     const state = document.getElementById("state");
-    const embedded = window.top !== window.self;
     const LABELS = { free: "Free", running: "Running", done: "Done" };
     let machines = [], current = null, syncedAt = Date.now(), loading = false;
     let wantedId = decodeURIComponent(location.hash.slice(1)) || DEFAULT_ID;
@@ -183,8 +182,6 @@
       const previous = picker.value;
       picker.replaceChildren();
       for (const [type, label] of [["washer", "Washers"], ["dryer", "Dryers"]]) {
-        // Embedded /all views stay within their own machine type.
-        if (embedded && type !== TYPE) continue;
         const group = document.createElement("optgroup");
         group.label = label;
         for (const m of machines.filter(m => m.type === type)) {
@@ -204,7 +201,7 @@
     }
     function selectMachine(id) {
       const machine = machines.find(m => m.id === id);
-      if (machine && machine.type !== TYPE && !embedded) {
+      if (machine && machine.type !== TYPE) {
         location.href = (machine.type === "washer" ? "/washer" : "/") + "#" + encodeURIComponent(machine.id);
         return;
       }
@@ -217,7 +214,7 @@
       document.title = "DormWash · " + current.name;
       document.getElementById("machineType").textContent = current.type === "washer" ? "Washer" : "Dryer";
       document.getElementById("machineId").textContent = current.id;
-      if (!embedded && location.hash !== "#" + encodeURIComponent(current.id))
+      if (location.hash !== "#" + encodeURIComponent(current.id))
         history.replaceState(null, "", "#" + encodeURIComponent(current.id));
       render();
     }
@@ -285,7 +282,7 @@
       const problem = validate(request);
       if (problem) return showAlert(problem, false);
       try {
-        const res = await fetch("/reports", {
+        const res = await fetch("/api/reports", {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request)
         });
         const data = await res.json();

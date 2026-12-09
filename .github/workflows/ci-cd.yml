@@ -3,7 +3,7 @@
 # CI (every push and pull request):
 #   - ios:    builds the SwiftUI code and runs the unit tests on an iPhone simulator
 #   - server: installs the Node server and runs its smoke test
-#   - web:    tests the All, Washer and Dryer pages served by server.js
+#   - web:    tests the Reports, Washer, Dryer and Hall pages served by server.js
 #
 # CD (only after both pass on main):
 #   - deploy: packages the server as a downloadable build, and redeploys it
