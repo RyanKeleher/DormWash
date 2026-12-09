@@ -26,9 +26,7 @@ public class MissingAuthentication {
         validTokens.put("jwt_valid_alex_456", "student_alex");
     }
 
-    // =========================================================================
-    // VULNERABLE IMPLEMENTATION (CWE-306: Missing Authentication)
-    // =========================================================================
+   
     /**
      * FLAW: Any caller can stop a washer or cancel a reservation simply by knowing
      * the machineId. No session token or user identity is verified.
