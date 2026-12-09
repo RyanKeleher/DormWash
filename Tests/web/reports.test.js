@@ -218,7 +218,7 @@ test("reports and their statuses are still there after a restart", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dormwash-restart-"));
   const file = path.join(dir, "reports.json");
   try {
-    const first = await startServer(4105, { REPORTS_FILE: file });
+    const first = await startServer(4107, { REPORTS_FILE: file });
     const report = await (await postReport(first.base, { machineID: "W2", issue: "Door stuck" })).json();
     await setStatus(report.id, "Fixed", STAFF_PASSWORD, first.base);
     await first.stop();
