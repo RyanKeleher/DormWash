@@ -22,7 +22,7 @@ test("GET /washer shows the washer page", async () => {
   const { res, html } = await getPage(server.base, "/washer");
   assert.equal(res.status, 200);
   assert.match(res.headers.get("content-type"), /text\/html/);
-  assert.match(html, /<h1 id="machineTitle">Washer W4 Status<\/h1>/);
+  assert.match(html, /<h1 id="machineTitle">Washer 1 Status<\/h1>/);
 });
 
 test("washer page has the Dryer / Washer / Hall / Reports tabs", () => {
@@ -47,12 +47,12 @@ test("washer page sends reports to /api/reports", () => {
   assert.match(html, /fetch\("\/api\/reports", \{/);
 });
 
-test("washer page starts the timer at 45:00", () => {
-  assert.match(html, /<div class="time" id="time">45:00<\/div>/);
+test("washer page shows --:-- until the washer has loaded", () => {
+  assert.match(html, /<div class="time" id="time">--:--<\/div>/);
 });
 
-test("washer reports are for machine W4", () => {
-  assert.match(html, /<span id="machineType">Washer<\/span> <span id="machineId">W4<\/span>/);
+test("washer reports start on machine W1", () => {
+  assert.match(html, /<span id="machineType">Washer<\/span> <span id="machineId">W1<\/span>/);
   assert.match(html, /document.getElementById\("machineId"\).textContent = current.id/);
 });
 
@@ -128,4 +128,83 @@ test("washer page includes a machine picker and fetches the hall's machine data"
 test("machine selection updates the maintenance report ID", () => {
   assert.match(html, /document.getElementById\("machineId"\).textContent = current.id/);
   assert.match(html, /machineID: document.getElementById\("machineId"\).textContent/);
+});
+
+
+// ----- Your washer: one at a time, picked from a washer-only dropdown -----
+
+const SAMPLE_MACHINES = [
+  { id: "W1", name: "Washer 1", type: "washer" }, { id: "W2", name: "Washer 2", type: "washer" },
+  { id: "D1", name: "Dryer 1", type: "dryer" }, { id: "D2", name: "Dryer 2", type: "dryer" },
+];
+
+test("the washer dropdown lists only washers", () => {
+  const machinesOfType = pageFunction(html, "machinesOfType");
+  assert.deepEqual(machinesOfType(SAMPLE_MACHINES, "washer").map((m) => m.id), ["W1", "W2"]);
+  // No "Washers" / "Dryers" groups mixing both kinds together
+  assert.doesNotMatch(html, /optgroup/);
+  assert.match(html, /for \(const m of machinesOfType\(machines, TYPE\)\)/);
+});
+
+test("the washer tab shows one washer: the one picked, else Washer 1", () => {
+  const machinesOfType = pageFunction(html, "machinesOfType");
+  const pickMachine = pageFunction(html, "pickMachine", { machinesOfType, TYPE: "washer", DEFAULT_ID: "W1" });
+  assert.equal(pickMachine(SAMPLE_MACHINES, "W2").id, "W2");
+  assert.equal(pickMachine(SAMPLE_MACHINES, "").id, "W1");
+  // A dryer id (or one that doesn't exist) never shows a dryer on the washer tab
+  assert.equal(pickMachine(SAMPLE_MACHINES, "D1").id, "W1");
+  assert.equal(pickMachine(SAMPLE_MACHINES, "ZZ").id, "W1");
+  assert.equal(pickMachine([], "W1"), null);
+  assert.match(html, /<h1 id="machineTitle">/);
+  assert.equal(html.match(/<h1/g).length, 1);
+});
+
+test("the washer tab remembers your washer", () => {
+  assert.match(html, /SAVE_KEY = "dw-my-washer"/);
+  assert.match(html, /localStorage\.setItem\(SAVE_KEY, id\)/);
+  assert.match(html, /picker\.addEventListener\("change", \(\) => \{ saveId\(picker\.value\);/);
+  // Link from the Hall page first, then your saved washer, then Washer 1
+  assert.match(html, /decodeURIComponent\(location\.hash\.slice\(1\)\) \|\| savedId\(\) \|\| DEFAULT_ID/);
+  assert.match(html, /<label for="machine">Your washer<\/label>/);
+});
+
+
+// ----- Start / Picked Up / Cancel -----
+
+test("the washer tab has Start, Picked Up and Cancel, with Start and Picked Up as the big buttons", () => {
+  assert.match(html, /<button type="button" class="btn-big start" id="startBtn" disabled>▶ Start<\/button>/);
+  assert.match(html, /<button type="button" class="btn-big picked" id="pickedBtn" disabled>✓ Picked Up<\/button>/);
+  assert.match(html, /<button type="button" class="btn-small" id="cancelBtn" disabled>Cancel<\/button>/);
+  assert.match(html, /\.btn-big \{[^}]*padding: 22px/);
+  assert.match(html, /\.btn-small \{[^}]*padding: 8px 26px/);
+});
+
+test("each washer button only works in the right state", () => {
+  const buttonsFor = pageFunction(html, "buttonsFor");
+  assert.deepEqual(buttonsFor("free"), { start: true, pickedUp: false, cancel: false });
+  assert.deepEqual(buttonsFor("running"), { start: false, pickedUp: false, cancel: true });
+  assert.deepEqual(buttonsFor("done"), { start: false, pickedUp: true, cancel: false });
+  assert.deepEqual(buttonsFor(undefined), { start: false, pickedUp: false, cancel: false });
+});
+
+test("the washer buttons call the server for the machine on screen", () => {
+  assert.match(html, /fetch\("\/machines\/" \+ encodeURIComponent\(current\.id\) \+ "\/" \+ action, \{ method: "POST" \}\)/);
+  assert.match(html, /machineAction\("start"\)/);
+  assert.match(html, /machineAction\("picked-up"\)/);
+  assert.match(html, /machineAction\("cancel"\)/);
+});
+
+test("Cancel on the washer tab asks \"Are you sure?\" first", () => {
+  assert.match(html, /cancelBtn\.addEventListener\("click", openConfirm\)/);
+  assert.match(html, /getElementById\("confirmYes"\)\.addEventListener\("click", \(\) => \{ closeConfirm\(\); machineAction\("cancel"\); \}\)/);
+  assert.match(html, /<button type="button" id="confirmNo">Keep running<\/button>/);
+});
+
+test("the washer tab says what happened after each button", () => {
+  const timeString = pageFunction(html, "timeString");
+  const doneMessage = pageFunction(html, "doneMessage", { timeString });
+  const m = { name: "Washer 2", totalSeconds: 1800 };
+  assert.equal(doneMessage("start", m), "Washer 2 started. 30:00 to go.");
+  assert.equal(doneMessage("picked-up", m), "Washer 2 is free again. Thanks!");
+  assert.equal(doneMessage("cancel", m), "Washer 2's cycle was cancelled.");
 });
