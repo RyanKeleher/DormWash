@@ -18,7 +18,7 @@ public final class MaintenanceUploadValidator {
 
     private MaintenanceUploadValidator() {}
 
-    public static void validate(String originalFilename, byte[] contents) throws IOException {
+    public static void main(String originalFilename, byte[] contents) throws IOException {
         if (originalFilename == null || originalFilename.isBlank()) {
             throw new IllegalArgumentException("A filename is required.");
         }
