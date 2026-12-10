@@ -202,8 +202,8 @@ test("POST /machines/:id/start, /cancel and /picked-up change the machine for ev
 
 test("pressing a button on an unknown machine says so", async () => {
   const res = await press(server.base, "ZZ9", "start");
-  assert.equal(res.status, 404);
-  assert.equal((await res.json()).error, "Machine not found.");
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).error, "Invalid machine ID");
 });
 
 test("GET /machines (iOS status screen) still sends its demo cycle", async () => {

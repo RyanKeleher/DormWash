@@ -4,6 +4,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { createMachineStore } = require("./machines");
 const { createReportStore } = require("./reports");
+const { isValidMachineId } = require("./Security/ValidateMachineId");
 
 // Tabs added to the top of each page so you can switch between them.
 // Each page works on its own; none of them depends on another page.
@@ -162,6 +163,7 @@ const server = http.createServer((req, res) => {
   const action = route.match(/^\/machines\/([A-Za-z0-9]{1,10})\/(start|picked-up|cancel)$/);
   if (method === "POST" && action) {
     const [, id, name] = action;
+        if (!isValidMachineId(id)) return sendJson(res, 400, { error: "Invalid machine ID" });
     const result = name === "start" ? machines.start(id) : name === "picked-up" ? machines.pickUp(id) : machines.cancel(id);
     if (result.error) return sendJson(res, result.code, { error: result.error });
     return sendJson(res, 200, result.machine);
